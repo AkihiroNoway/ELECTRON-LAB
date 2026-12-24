@@ -51,10 +51,11 @@ describe('不変条件', () => {
         power += e.p!;
         if (e.p! < 0) supplied -= e.p!;
       }
-      // 電源に電流が流れない例(片側にだけ部品がつながる場合)も含むため、1 pAの下限を加える。
-      const total = Math.abs(r.elements.V1!.i!) + 1e-12;
+      // 電源に電流が流れない例(片側にだけ部品がつながる場合)も含むため、
+      // 相対1e-9に加えて、倍精度の丸め誤差に相当する絶対誤差1 fA(1e-15 A)を許容する。
+      const total = Math.abs(r.elements.V1!.i!) + 1e-6;
       for (const s of sum.values()) expect(Math.abs(s) / total).toBeLessThan(1e-9);
-      expect(Math.abs(power) / (supplied + 1e-12)).toBeLessThan(1e-9);
+      expect(Math.abs(power) / (supplied + 1e-6)).toBeLessThan(1e-9);
     }
   });
 
