@@ -256,7 +256,7 @@ function checkCurrentSources(elements: NetElement[], islandOf: number[]): Diagno
 }
 
 /** 電流がほぼ0の回路で丸め誤差どうしの比を取らないための、相対的な下限。 */
-const BALANCE_FLOOR = 1e-6;
+const BALANCE_FLOOR = 1e-8;
 
 /** 解とは独立に、部品の電流からKCLと電力収支を確かめる。 */
 function checkBalance(
@@ -287,9 +287,10 @@ function checkBalance(
     power += p;
     grossPower += Math.abs(p);
   }
+  const currentFloor = BALANCE_FLOOR * maxVoltage * conductance.reduce((max, g) => Math.max(max, g), 0);
   let maxRelativeKclResidual = 0;
   for (let n = 0; n < nodeCount; n++) {
-    const scale = gross[n]! + BALANCE_FLOOR * maxVoltage * conductance[n]!;
+    const scale = gross[n]! + currentFloor;
     if (scale > 0) maxRelativeKclResidual = Math.max(maxRelativeKclResidual, Math.abs(net[n]!) / scale);
   }
   const powerScale = grossPower + BALANCE_FLOOR * maxVoltage ** 2 * totalConductance;
