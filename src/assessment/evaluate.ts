@@ -1,0 +1,255 @@
+import type { Check, Quantity, Question, StepOf } from '../content/schema';
+import { compileCircuit } from '../engine/circuit/netlist';
+import { terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
+import { equivalentResistance } from '../engine/dc/equivalent';
+import { simulateDc } from '../engine/dc/simulate';
+import { formatSI, type Unit } from '../engine/units/si';
+
+export interface Override {
+  component: string;
+  param: string;
+  value: number | boolean;
+}
+
+/** 部品定数を一時的に置き換えた回路を返す。元の回路は変更しない。 */
+export function applyOverrides(doc: CircuitDocument, overrides: Override[]): CircuitDocument {
+  if (overrides.length === 0) return doc;
+  return {
+    ...doc,
+    components: doc.components.map((c) => {
+      const own = overrides.filter((o) => o.component === c.id);
+      return own.length === 0
+        ? c
+        : { ...c, params: { ...c.params, ...Object.fromEntries(own.map((o) => [o.param, o.value])) } };
+    }),
+  };
+}
+
+function namedNode(doc: CircuitDocument, terminalNode: Record<string, number>, name: string): number | null {
+  const target =
+    name === 'GND'
+      ? doc.components.find((c) => c.kind === 'ground' && c.enabled)
+      : doc.components.find((c) => c.kind === 'port' && c.enabled && c.params.name === name);
+  if (!target) return null;
+  return terminalNode[terminalKey(target.id, target.kind === 'ground' ? 'g' : 't')] ?? null;
+}
+
+/** 解析結果から指定した量を取り出す。求められない場合はnull。 */
+export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: Quantity): number | null {
+  switch (q.kind) {
+    case 'resistanceBetween': {
+      const { netlist } = compileCircuit(doc);
+      const a = namedNode(doc, netlist.terminalNode, q.a);
+      const b = namedNode(doc, netlist.terminalNode, q.b);
+      if (a === null || b === null) return null;
+      const r = equivalentResistance(netlist, a, b);
+      return r.status === 'value' ? r.ohms : null;
+    }
+    case 'portVoltage': {
+      const node = namedNode(doc, sim.terminalNode, q.port);
+      return node === null ? null : (sim.nodeVoltages[node] ?? null);
+    }
+    case 'sourceCurrent':
+      return negate(sim.elements[q.component]?.i);
+    case 'sourcePower':
+      return negate(sim.elements[q.component]?.p);
+    case 'elementVoltage':
+      return sim.elements[q.component]?.v ?? null;
+    case 'elementCurrent':
+      return sim.elements[q.component]?.i ?? null;
+    case 'elementPower':
+      return sim.elements[q.component]?.p ?? null;
+  }
+}
+
+/** 電源は、受動符号規約の符号を反転して「供給」を正で表す。 */
+const negate = (value: number | null | undefined): number | null =>
+  value === null || value === undefined ? null : value === 0 ? 0 : -value;
+
+export interface CheckResult {
+  label: string;
+  passed: boolean;
+  actual: string;
+  required: string;
+}
+
+export interface DesignResult {
+  passed: boolean;
+  conditions: Array<{ label: string; circuitError: string | null; checks: CheckResult[] }>;
+  metrics: Array<{ label: string; value: string }>;
+}
+
+/** 上限・下限ちょうどの設計を、丸め誤差で不合格にしないための余裕。 */
+const LIMIT_SLACK = 1e-9;
+
+function runCheck(check: Check, doc: CircuitDocument, sim: SimulationResult): CheckResult {
+  if (check.type === 'partCount') {
+    const count = doc.components.filter((c) => c.kind === check.kind && c.enabled).length;
+    const { min = 0, max = Number.POSITIVE_INFINITY } = check;
+    return {
+      label: check.label,
+      passed: count >= min && count <= max,
+      actual: `${count}個`,
+      required: min === max ? `${min}個` : Number.isFinite(max) ? `${min}～${max}個` : `${min}個以上`,
+    };
+  }
+  if (check.type === 'allParams') {
+    const values = doc.components
+      .filter((c) => c.kind === check.kind && c.enabled)
+      .map((c) => c.params[check.param] as number);
+    const wrong = values.filter((v) => !check.allowed.includes(v));
+    return {
+      label: check.label,
+      passed: wrong.length === 0,
+      actual: wrong.length === 0 ? 'すべて条件どおり' : `条件外が${wrong.length}個`,
+      required: check.allowed.map((v) => formatSI(v, 'Ω')).join('、'),
+    };
+  }
+
+  const value = measureQuantity(doc, sim, check.quantity);
+  const unit: Unit = check.unit;
+  const slack = (limit: number) => Math.abs(limit) * LIMIT_SLACK;
+  let passed = value !== null && Number.isFinite(value);
+  const required: string[] = [];
+  if (check.target !== undefined) {
+    const tolerance = check.tolerance ?? 0.01;
+    required.push(`${formatSI(check.target, unit)} ±${Number((tolerance * 100).toPrecision(3))} %`);
+    passed &&= Math.abs(value! - check.target) <= tolerance * Math.abs(check.target) + slack(check.target);
+  }
+  if (check.min !== undefined) {
+    required.push(`${formatSI(check.min, unit)}以上`);
+    passed &&= value! >= check.min - slack(check.min);
+  }
+  if (check.max !== undefined) {
+    required.push(`${formatSI(check.max, unit)}以下`);
+    passed &&= value! <= check.max + slack(check.max);
+  }
+  return { label: check.label, passed, actual: formatSI(value, unit), required: required.join('、') };
+}
+
+/** 模範回路との一致ではなく、すべての試験条件で要求仕様を満たすかを判定する。 */
+export function evaluateDesign(step: StepOf<'design'>, doc: CircuitDocument): DesignResult {
+  const conditions = step.conditions.map((condition) => {
+    const tested = applyOverrides(doc, condition.overrides);
+    const sim = simulateDc(tested);
+    const error = sim.diagnostics.find((d) => d.severity === 'error');
+    // 配線前の抵抗だけの課題では、未配線を回路の異常ではなく未完成として扱う。
+    const circuitError = error ? `${error.message} ${error.advice}` : null;
+    return {
+      label: condition.label,
+      circuitError,
+      checks: condition.checks.map((check) => runCheck(check, tested, sim)),
+    };
+  });
+  const sim = simulateDc(doc);
+  return {
+    passed: conditions.every((c) => c.circuitError === null && c.checks.every((r) => r.passed)),
+    conditions,
+    metrics: step.metrics.map((m) => ({ label: m.label, value: formatSI(measureQuantity(doc, sim, m.quantity), m.unit) })),
+  };
+}
+
+/** 記録1行分の測定データ。 */
+export interface MeasurementRow {
+  id: string;
+  at: number;
+  /** ミッションIDまたは'lab'。 */
+  context: string;
+  stepId: string | null;
+  /** "V1.voltage"の形式をキーとする実験条件。 */
+  params: Record<string, number | boolean>;
+  readings: Record<string, { label: string; kind: string; v: number | null; i: number | null; p: number | null }>;
+  ohms: Record<string, number | null>;
+}
+
+const sameValue = (a: number | boolean | undefined, b: number): boolean =>
+  typeof a === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(b), 1e-12);
+
+export function evaluateObserve(
+  step: StepOf<'observe'>,
+  rows: MeasurementRow[],
+): Array<{ label: string; have: number; need: number; done: boolean }> {
+  return step.records.map((rule) => {
+    const matching = rows.filter((row) =>
+      rule.where.every((w) => {
+        const value = row.params[`${w.component}.${w.param}`];
+        return typeof value === 'number' && sameValue(value, w.value) !== w.not;
+      }),
+    );
+    const distinct: number[] = [];
+    for (const row of matching) {
+      const value = row.params[`${rule.component}.${rule.param}`];
+      if (typeof value === 'number' && !distinct.some((d) => sameValue(d, value))) distinct.push(value);
+    }
+    return { label: rule.label, have: distinct.length, need: rule.distinct, done: distinct.length >= rule.distinct };
+  });
+}
+
+export type ErrorType = 'prefix' | 'sign' | 'concept' | 'calculation';
+
+export interface AnswerResult {
+  correct: boolean;
+  feedback: string;
+  errorType: ErrorType | null;
+  misconception: string | null;
+}
+
+/** 数値解答を判定し、誤答の種類に応じた助言を返す。 */
+export function evaluateAnswer(q: Question, value: number): AnswerResult {
+  const close = (target: number, tolerance: number) => Math.abs(value - target) <= tolerance * Math.abs(target) + 1e-15;
+  if (close(q.expected, q.tolerance)) return { correct: true, feedback: '正解です。', errorType: null, misconception: null };
+
+  const pitfall = q.pitfalls.find((p) => close(p.value, 0.01));
+  if (pitfall) {
+    return { correct: false, feedback: pitfall.feedback, errorType: 'concept', misconception: pitfall.misconception ?? null };
+  }
+  for (const power of [3, -3, 6, -6]) {
+    if (close(q.expected * 10 ** power, q.tolerance)) {
+      return {
+        correct: false,
+        feedback: '数字の並びは合っていますが、桁が違います。k(10の3乗)やm(10の-3乗)などの接頭語を見直しましょう。',
+        errorType: 'prefix',
+        misconception: null,
+      };
+    }
+  }
+  if (close(-q.expected, q.tolerance)) {
+    return { correct: false, feedback: '大きさは合っていますが、符号が逆です。基準の向きを確認しましょう。', errorType: 'sign', misconception: null };
+  }
+  return {
+    correct: false,
+    feedback: '値が一致しません。使う法則、代入した値、単位の順に見直しましょう。',
+    errorType: 'calculation',
+    misconception: null,
+  };
+}
+
+/** 予測値と比べるためのシミュレーション値。 */
+export function simulateQuestion(q: Question): number | null {
+  if (!q.simulate) return null;
+  const doc = applyOverrides(q.simulate.circuit, q.simulate.overrides);
+  return measureQuantity(doc, simulateDc(doc), q.simulate.quantity);
+}
+
+/** 現在の回路と解析結果から、測定記録を1行作る。 */
+export function createRow(
+  id: string,
+  at: number,
+  context: string,
+  stepId: string | null,
+  doc: CircuitDocument,
+  sim: SimulationResult,
+): MeasurementRow {
+  const row: MeasurementRow = { id, at, context, stepId, params: {}, readings: {}, ohms: {} };
+  for (const c of doc.components) {
+    if (!c.enabled) continue;
+    for (const [key, value] of Object.entries(c.params)) {
+      if (typeof value !== 'string') row.params[`${c.label}.${key}`] = value;
+    }
+    const state = sim.elements[c.id];
+    if (state) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
+    const ohm = sim.ohmReadings[c.id];
+    if (ohm) row.ohms[c.label] = ohm.status === 'value' ? ohm.ohms : null;
+  }
+  return row;
+}

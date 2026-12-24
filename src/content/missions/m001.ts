@@ -1,0 +1,291 @@
+import { ohmCircuit } from '../presets';
+
+const base = ohmCircuit(5, 1000);
+
+export const m001 = {
+  id: 'M001',
+  version: 1,
+  title: 'オームの法則を発見せよ',
+  world: 'W02',
+  difficulty: 1,
+  prerequisites: [],
+  objectives: [
+    '電圧と電流の測定値から、両者の関係をグラフで示せる。',
+    '電圧または抵抗を変えたときの電流と電力を、計算で予測できる。',
+    'V-Iグラフの傾きが、軸の取り方によって何を表すかを説明できる。',
+  ],
+  background:
+    'USB機器の電源は5 Vである。同じ5 Vにつないでも、機器によって流れる電流は違う。電流の大きさは何で決まるのだろうか。最も単純な部品である抵抗を使って、関係を自分の測定値から見つける。',
+  fixedConditions: ['電源は理想電圧源とする。', '電流計と電圧計は理想測定器とする。', '抵抗の温度は一定とする。'],
+  variables: ['電源V1の電圧', '抵抗R1の抵抗値'],
+  estimatedMinutes: 20,
+  steps: [
+    {
+      type: 'observe',
+      id: 's1',
+      title: '電圧を変えて電流を測る',
+      lessonStep: 4,
+      required: true,
+      skills: ['basics', 'measurement'],
+      circuit: base,
+      body: '電源V1をクリックし、右の設定欄で電圧を変える。そのつど下の「測定記録」で「現在の値を記録」を押す。\n抵抗R1は1000 Ωのまま、4種類以上の電圧で記録しよう。最初の5 Vでは5 mA、抵抗の消費電力は25 mWになっているはずである。',
+      records: [
+        {
+          label: 'R1 = 1000 Ωで、4種類以上の電圧を記録',
+          component: 'V1',
+          param: 'voltage',
+          distinct: 4,
+          where: [{ component: 'R1', param: 'resistance', value: 1000 }],
+        },
+      ],
+      hints: [
+        '電源V1の電圧と、電流計A1の表示を見比べる。',
+        '変えるのは電圧[V]、読み取るのは電流[A]である。抵抗[Ω]は変えない。',
+        '電流が電圧に比例するかを確かめる。比例なら、電圧を2倍にすると電流も2倍になる。',
+        '例えば2 V、4 V、6 V、8 Vで記録する。',
+        '記録例: 2 Vで2 mA、4 Vで4 mA、6 Vで6 mA、8 Vで8 mA。電圧÷電流はどれも1000 Ωになる。',
+      ],
+    },
+    {
+      type: 'predict',
+      id: 's2',
+      title: '電圧を2倍にすると?',
+      lessonStep: 5,
+      required: false,
+      skills: ['dc'],
+      body: 'R1 = 1000 Ωのまま、電圧を5 Vから10 Vへ2倍にする。実験する前に予測しよう。',
+      questions: [
+        {
+          id: 'q1',
+          prompt: '10 Vのときの電流',
+          unit: 'A',
+          expected: 0.01,
+          tolerance: 0.02,
+          solution: '$I = V/R = 10/1000 = 0.01$ A = 10 mA。',
+          pitfalls: [{ value: 0.005, feedback: '電流は電源の種類だけで決まる一定値ではない。電圧を変えると電流も変わる。', misconception: 'battery-constant-current' }],
+          simulate: {
+            circuit: base,
+            overrides: [{ component: 'V1', param: 'voltage', value: 10 }],
+            quantity: { kind: 'elementCurrent', component: 'R1' },
+          },
+        },
+        {
+          id: 'q2',
+          prompt: '10 Vのときの抵抗の消費電力',
+          unit: 'W',
+          expected: 0.1,
+          tolerance: 0.02,
+          solution: '$P = VI = 10 \\times 0.01 = 0.1$ W = 100 mW。電圧も電流も2倍になるので、電力は4倍になる。',
+          pitfalls: [{ value: 0.05, feedback: '電力は電圧と電流の積である。電圧を2倍にすると電流も2倍になるため、電力は2倍ではなく4倍になる。' }],
+          simulate: {
+            circuit: base,
+            overrides: [{ component: 'V1', param: 'voltage', value: 10 }],
+            quantity: { kind: 'elementPower', component: 'R1' },
+          },
+        },
+      ],
+    },
+    {
+      type: 'observe',
+      id: 's3',
+      title: '10 Vで確かめる',
+      lessonStep: 6,
+      required: true,
+      skills: ['measurement'],
+      body: '電圧を10 Vにして記録し、予測と比べる準備をしよう。',
+      records: [
+        {
+          label: 'V1 = 10 V、R1 = 1000 Ωで記録',
+          component: 'V1',
+          param: 'voltage',
+          distinct: 1,
+          where: [
+            { component: 'V1', param: 'voltage', value: 10 },
+            { component: 'R1', param: 'resistance', value: 1000 },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'compare',
+      id: 's4',
+      title: '予測と結果を比べる',
+      lessonStep: 7,
+      required: false,
+      skills: [],
+      body: '予測値、理論値、シミュレーション値を並べて確認する。',
+      predictStep: 's2',
+      commentary:
+        '電流は電圧に比例して2倍になる。電力は電圧と電流の積なので4倍になる。理論値とシミュレーション値の差は、計算機の丸め誤差だけである。',
+    },
+    {
+      type: 'observe',
+      id: 's5',
+      title: '抵抗値を変えて比べる',
+      lessonStep: 10,
+      required: true,
+      skills: ['dc', 'measurement'],
+      body: '抵抗R1を1000 Ω以外の値(例えば500 Ωや2000 Ω)に変え、3種類以上の電圧で記録しよう。\n下の「グラフ」を開くと、抵抗値ごとに別の線で表示される。傾きの違いに注目する。',
+      records: [
+        {
+          label: 'R1を1000 Ω以外にして、3種類以上の電圧を記録',
+          component: 'V1',
+          param: 'voltage',
+          distinct: 3,
+          where: [{ component: 'R1', param: 'resistance', value: 1000, not: true }],
+        },
+      ],
+      hints: [
+        'グラフの2本の線について、傾きの大小を見る。',
+        '同じ電圧で、抵抗値と電流がどう対応するかを見る。',
+        '$I = V/R$ を使う。抵抗が2倍なら、同じ電圧での電流は半分になる。',
+        'R1 = 2000 Ωにして、2 V、6 V、10 Vで記録する。',
+        '2000 Ωでは2 Vで1 mA、6 Vで3 mA、10 Vで5 mA。横軸が電圧のグラフでは、傾きが1000 Ωの半分になる。',
+      ],
+    },
+    {
+      type: 'numeric',
+      id: 's6',
+      title: 'グラフの傾きを読む',
+      lessonStep: 8,
+      required: true,
+      skills: ['math', 'dc'],
+      body: '横軸を電圧、縦軸を電流にしたグラフの傾きは $\\Delta I / \\Delta V$ である。軸を入れ替えると $\\Delta V / \\Delta I$ になる。',
+      questions: [
+        {
+          id: 'q1',
+          prompt: 'R1 = 1000 Ω、横軸が電圧、縦軸が電流のときの傾き(単位はS)',
+          unit: 'S',
+          expected: 0.001,
+          tolerance: 0.02,
+          solution: '$\\Delta I/\\Delta V = 1/R = 1/1000 = 0.001$ S = 1 mS。この量をコンダクタンスという。',
+          pitfalls: [{ value: 1000, feedback: '1000は抵抗値であり、縦軸を電圧、横軸を電流にしたときの傾きである。軸の取り方を確認しよう。' }],
+        },
+        {
+          id: 'q2',
+          prompt: '同じ条件で、横軸を電流、縦軸を電圧にしたときの傾き',
+          unit: 'Ω',
+          expected: 1000,
+          tolerance: 0.02,
+          solution: '$\\Delta V/\\Delta I = R = 1000$ Ω。傾きが抵抗値そのものになる。',
+          pitfalls: [{ value: 0.001, feedback: '軸を入れ替えると、傾きは逆数になる。' }],
+        },
+      ],
+      hints: [
+        'グラフの軸の名前と単位を見る。',
+        '傾きの単位は「縦軸の単位÷横軸の単位」である。A÷VはS(ジーメンス)になる。',
+        '$I = \\frac{1}{R}V$ を、一次関数 $y = ax$ と見比べる。',
+        '横軸が電圧なら $a = 1/R$。$R = 1000$ を代入する。',
+        '$1/1000 = 0.001$ S(1 mS)。軸を入れ替えると $a = R = 1000$ Ω。',
+      ],
+    },
+    {
+      type: 'choice',
+      id: 's7',
+      title: '電流は抵抗で減るか',
+      lessonStep: 12,
+      required: true,
+      skills: ['basics'],
+      body: '',
+      question: {
+        prompt: '抵抗に流れ込む電流が5 mAのとき、抵抗から流れ出る電流はいくらか。',
+        options: [
+          { text: '5 mAより小さい。抵抗が電流を消費するから。', correct: false, misconception: 'current-consumed', feedback: '「抵抗で何かが減る」という感覚の対象を見直そう。減るのは電位とエネルギーである。電荷は途中で消えないので、電流は前後で等しい。' },
+          { text: 'ちょうど5 mA。電荷は途中で消えないから。', correct: true, feedback: '正しい。電荷保存則により、定常状態では流れ込む電流と流れ出る電流が等しい。' },
+          { text: '抵抗値によって変わる。', correct: false, misconception: 'current-consumed', feedback: '抵抗値が変わると回路全体の電流が変わる。しかし、1つの抵抗の前後の電流は常に等しい。' },
+        ],
+      },
+      explanation: '抵抗が消費するのは電流ではなくエネルギーである。電荷1 Cが1 Vの電位差を下がるごとに、1 Jが熱になる。',
+    },
+    {
+      type: 'numeric',
+      id: 's8',
+      title: '別の条件で使う',
+      lessonStep: 13,
+      required: true,
+      skills: ['dc', 'math'],
+      body: '12 Vの電源に240 Ωの抵抗をつなぐ。',
+      questions: [
+        {
+          id: 'q1', prompt: '流れる電流', unit: 'A', expected: 0.05, tolerance: 0.02,
+          solution: '$I = 12/240 = 0.05$ A = 50 mA。',
+          pitfalls: [{ value: 20, feedback: '抵抗÷電圧になっている。オームの法則を電流について解き直そう。' }],
+        },
+        {
+          id: 'q2', prompt: '抵抗の消費電力', unit: 'W', expected: 0.6, tolerance: 0.02,
+          solution: '$P = VI = 12 \\times 0.05 = 0.6$ W。定格1/4 W(0.25 W)の抵抗では不足する。',
+          pitfalls: [],
+        },
+      ],
+      hints: [
+        '分かっている量は電圧と抵抗の2つである。',
+        '求めるのは電流[A]、次に電力[W]である。',
+        '$I = V/R$、$P = VI$ を使う。',
+        '$I = 12/240$ を計算し、その値を $P = 12 \\times I$ に代入する。',
+        '$I = 0.05$ A(50 mA)、$P = 0.6$ W。',
+      ],
+    },
+    {
+      type: 'explain',
+      id: 's9',
+      title: '自分の言葉で説明する',
+      lessonStep: 14,
+      required: false,
+      skills: ['math'],
+      body: '',
+      prompts: ['電圧を2倍にすると電流と電力がどう変わるか。その理由は何か。', 'V-Iグラフの傾きは何を表すか。', 'この関係が成り立たなくなるのは、どのような場合か。'],
+      keywords: ['比例', '抵抗', '電力', '傾き', '温度'],
+      rubric: [
+        '電流が電圧に比例することを述べた。',
+        '電力が4倍になる理由を、電圧と電流の両方の変化で説明した。',
+        '軸の取り方によって傾きが抵抗またはコンダクタンスになると述べた。',
+        '温度変化など、成り立たない条件を1つ以上挙げた。',
+      ],
+      modelAnswer:
+        '抵抗値が一定なら電流は電圧に比例するので、電圧を2倍にすると電流も2倍になる。電力は電圧と電流の積なので4倍になる。横軸を電圧、縦軸を電流にしたグラフの傾きは1/R(コンダクタンス)、軸を入れ替えるとR(抵抗)である。電球のように温度で抵抗が変わる部品や、ダイオードのように電圧と電流が比例しない部品では、傾きが一定にならない。',
+    },
+  ],
+  explanation: {
+    summary: '温度などの条件が一定のとき、多くの金属や抵抗器では電流が電圧に比例する。この比例定数の逆数が抵抗である。',
+    levels: {
+      intuitive:
+        '電圧は電荷を押し流そうとする「高低差」、抵抗は「流れにくさ」に当たる。高低差が2倍なら流れも2倍、流れにくさが2倍なら流れは半分になる。\nこの水流の比喩が使えるのは、流量と高低差の関係までである。水はこぼれれば減るが、電荷は回路の途中で減らない。また、電子そのものが電源から負荷まで一気に走るわけでもない。',
+      highSchool:
+        '$V = RI$、$P = VI = RI^2 = V^2/R$。電圧を一定にして抵抗を大きくすると、電流は小さくなり、電力 $V^2/R$ も小さくなる。電流を一定にすると、逆に $RI^2$ により電力は大きくなる。何を一定にした比較なのかを必ず確認する。',
+      undergraduate:
+        '一様な導体では、電流密度 $J$ と電場 $E$ が $J = \\sigma E$ の関係にある。長さ $\\ell$、断面積 $S$ の導体では $I = JS$、$V = E\\ell$ なので、\n$V = \\frac{\\ell}{\\sigma S} I = \\rho\\frac{\\ell}{S} I$ となり、$R = \\rho\\ell/S$ が得られる。',
+      advanced:
+        '自由電子を質量 $m$、平均衝突時間 $\\tau$ の粒子とみなすドルーデ模型では、ドリフト速度は $v_d = -eE\\tau/m$、電気伝導率は $\\sigma = ne^2\\tau/m$ となる。電場が弱く、$\\tau$ が電場に依存しない範囲で線形性が成り立つ。銅線のドリフト速度は多くの場合1 mm/s以下であり、電気信号の伝搬速度(光速に近い程度)とはまったく別の量である。',
+      practice:
+        '実際の抵抗器には公差(例えば±1 %や±5 %)、温度係数、定格電力がある。計算した消費電力に対して余裕を持った定格を選ぶ。測定では、電流計の内部抵抗と電圧計の入力抵抗も結果に影響する。',
+    },
+    example: [
+      '問い: 5 Vの電源に1000 Ωの抵抗をつないだ。電流と消費電力を求める。',
+      '1. 分かっている量は $V = 5$ V、$R = 1000$ Ω。求めるのは $I$ と $P$ である。',
+      '2. 抵抗の両端の電圧は電源電圧に等しい。導線の抵抗を無視しているためである。',
+      '3. $V = RI$ を $I$ について解くと $I = V/R = 5/1000 = 0.005$ A = 5 mA。',
+      '4. $P = VI = 5 \\times 0.005 = 0.025$ W = 25 mW。',
+      '5. 検算: $V^2/R = 25/1000 = 0.025$ W。別の式でも一致する。',
+    ],
+    formulas: ['ohm', 'power'],
+  },
+  commonMistakes: [
+    'mAをAに直さずに計算し、1000倍ずれる。',
+    'グラフの軸を確認せず、傾きを常に抵抗と答える。',
+    '電圧を2倍にすると電力も2倍になると考える。',
+  ],
+  advanced: '電源の内部抵抗を0以外にすると、抵抗の両端の電圧は電源の起電力より小さくなる。自由実験室の「電源の内部抵抗」で確かめよう。',
+  relatedUnits: ['W01', 'W02', 'W06'],
+  reviewQuestions: [
+    {
+      id: 'r1', prompt: '抵抗に8 Vを加えると20 mA流れた。抵抗値はいくらか。', unit: 'Ω', expected: 400, tolerance: 0.02,
+      solution: '$R = V/I = 8/0.02 = 400$ Ω。',
+      pitfalls: [{ value: 0.4, feedback: '20 mAを0.02 Aに直してから計算しよう。' }],
+    },
+    {
+      id: 'r2', prompt: '100 Ωの抵抗の消費電力が1 Wのとき、流れている電流はいくらか。', unit: 'A', expected: 0.1, tolerance: 0.02,
+      solution: '$P = RI^2$ より $I = \\sqrt{1/100} = 0.1$ A。',
+      pitfalls: [{ value: 0.01, feedback: '平方根を取り忘れている。$P = RI^2$ を $I$ について解こう。' }],
+    },
+  ],
+};

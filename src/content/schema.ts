@@ -1,0 +1,275 @@
+import { z } from 'zod';
+
+/** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
+
+const componentKind = z.enum([
+  'resistor', 'vsource', 'isource', 'switch', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+]);
+
+const terminalRef = z.object({ component: z.string().min(1), terminal: z.string().min(1) });
+
+export const circuitDocumentSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: z.string().min(1),
+  name: z.string().min(1).max(80),
+  components: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        kind: componentKind,
+        label: z.string().min(1).max(20),
+        x: z.number().finite(),
+        y: z.number().finite(),
+        rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+        params: z.record(z.string(), z.union([z.number().finite(), z.boolean(), z.string()])),
+        enabled: z.boolean(),
+        fixed: z.boolean().optional(),
+        lockedParams: z.array(z.string()).optional(),
+      }),
+    )
+    .max(1000),
+  wires: z.array(z.object({ id: z.string().min(1), from: terminalRef, to: terminalRef })).max(3000),
+}).superRefine((doc, ctx) => {
+  const ids = new Set(doc.components.map((c) => c.id));
+  if (ids.size !== doc.components.length) ctx.addIssue({ code: 'custom', message: '部品IDが重複しています。' });
+  if (new Set(doc.wires.map((w) => w.id)).size !== doc.wires.length) {
+    ctx.addIssue({ code: 'custom', message: '配線IDが重複しています。' });
+  }
+  for (const w of doc.wires) {
+    if (!ids.has(w.from.component) || !ids.has(w.to.component)) {
+      ctx.addIssue({ code: 'custom', message: '存在しない部品への配線があります。' });
+    }
+  }
+});
+
+export const skillIds = [
+  'basics', 'dc', 'ac', 'transient', 'em', 'semiconductor', 'analog', 'digital', 'signal', 'machines',
+  'power', 'control', 'measurement', 'embedded', 'design', 'diagnosis', 'math',
+] as const;
+export const skillId = z.enum(skillIds);
+export type SkillId = z.infer<typeof skillId>;
+
+const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', '']);
+
+/** 試験条件。部品定数を一時的に置き換えて解析する。 */
+const override = z.object({ component: z.string(), param: z.string(), value: z.union([z.number(), z.boolean()]) });
+
+/** 解析結果から取り出す量。 */
+const quantity = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('portVoltage'), port: z.string() }),
+  z.object({ kind: z.literal('sourceCurrent'), component: z.string() }),
+  z.object({ kind: z.literal('sourcePower'), component: z.string() }),
+  z.object({ kind: z.literal('elementVoltage'), component: z.string() }),
+  z.object({ kind: z.literal('elementCurrent'), component: z.string() }),
+  z.object({ kind: z.literal('elementPower'), component: z.string() }),
+  z.object({ kind: z.literal('resistanceBetween'), a: z.string(), b: z.string() }),
+]);
+export type Quantity = z.infer<typeof quantity>;
+
+const check = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('quantity'),
+    label: z.string(),
+    quantity,
+    unit,
+    target: z.number().optional(),
+    /** 目標値に対する相対許容誤差。 */
+    tolerance: z.number().positive().max(0.5).optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('partCount'),
+    label: z.string(),
+    kind: componentKind,
+    min: z.number().int().optional(),
+    max: z.number().int().optional(),
+  }),
+  z.object({
+    type: z.literal('allParams'),
+    label: z.string(),
+    kind: componentKind,
+    param: z.string(),
+    allowed: z.array(z.number()),
+  }),
+]);
+export type Check = z.infer<typeof check>;
+
+const condition = z.object({ label: z.string(), overrides: z.array(override).default([]), checks: z.array(check).min(1) });
+
+const hints = z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()]);
+
+const question = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  unit,
+  expected: z.number(),
+  tolerance: z.number().positive().max(0.5),
+  solution: z.string(),
+  /** 典型的な誤答と、見直すべき前提。 */
+  pitfalls: z
+    .array(z.object({ value: z.number(), feedback: z.string(), misconception: z.string().optional() }))
+    .default([]),
+  /** シミュレーション値を求めるための条件と量。 */
+  simulate: z.object({ circuit: circuitDocumentSchema, overrides: z.array(override).default([]), quantity }).optional(),
+});
+export type Question = z.infer<typeof question>;
+
+const choiceQuestion = z.object({
+  prompt: z.string(),
+  options: z
+    .array(z.object({ text: z.string(), correct: z.boolean(), feedback: z.string(), misconception: z.string().optional() }))
+    .min(2),
+});
+export type ChoiceQuestion = z.infer<typeof choiceQuestion>;
+
+const stepBase = {
+  id: z.string(),
+  title: z.string(),
+  /** 仕様書6章のSTEP番号。 */
+  lessonStep: z.number().int().min(1).max(15),
+  body: z.string(),
+  required: z.boolean(),
+  skills: z.array(skillId),
+  circuit: circuitDocumentSchema.optional(),
+  hints: hints.optional(),
+};
+
+const step = z.discriminatedUnion('type', [
+  z.object({
+    ...stepBase,
+    type: z.literal('observe'),
+    /** 必要な測定記録。distinct種類以上の値で記録すると合格。 */
+    records: z
+      .array(
+        z.object({
+          label: z.string(),
+          component: z.string(),
+          param: z.string(),
+          distinct: z.number().int().positive(),
+          where: z.array(z.object({ component: z.string(), param: z.string(), value: z.number(), not: z.boolean().default(false) })).default([]),
+        }),
+      )
+      .min(1),
+  }),
+  z.object({ ...stepBase, type: z.literal('predict'), questions: z.array(question).min(1) }),
+  z.object({ ...stepBase, type: z.literal('compare'), predictStep: z.string(), commentary: z.string() }),
+  z.object({
+    ...stepBase,
+    type: z.literal('design'),
+    requirements: z.array(z.string()).min(1),
+    allowedKinds: z.array(componentKind).min(1),
+    /** 追加する部品の初期値。lockedなら変更も禁止する。 */
+    partDefaults: z
+      .array(z.object({ kind: componentKind, params: z.record(z.string(), z.number()), locked: z.boolean() }))
+      .default([]),
+    conditions: z.array(condition).min(1),
+    /** 合否に関係しない参考値。設計案の比較に使う。 */
+    metrics: z.array(z.object({ label: z.string(), quantity, unit })).default([]),
+    modelDesign: z.string(),
+    alternatives: z.string(),
+    /** 模範設計。テストで合格条件を満たすことを確認する。 */
+    solutions: z.array(circuitDocumentSchema).min(1),
+  }),
+  z.object({ ...stepBase, type: z.literal('numeric'), questions: z.array(question).min(1) }),
+  z.object({ ...stepBase, type: z.literal('choice'), question: choiceQuestion, explanation: z.string() }),
+  z.object({
+    ...stepBase,
+    type: z.literal('explain'),
+    prompts: z.array(z.string()).min(1),
+    keywords: z.array(z.string()),
+    rubric: z.array(z.string()).min(1),
+    modelAnswer: z.string(),
+  }),
+]);
+export type MissionStep = z.infer<typeof step>;
+export type StepOf<T extends MissionStep['type']> = Extract<MissionStep, { type: T }>;
+
+export const missionSchema = z.object({
+  id: z.string().regex(/^M\d{3}$/),
+  version: z.number().int().positive(),
+  title: z.string(),
+  world: z.string(),
+  difficulty: z.number().int().min(1).max(5),
+  prerequisites: z.array(z.string()),
+  objectives: z.array(z.string()).min(1),
+  background: z.string(),
+  fixedConditions: z.array(z.string()),
+  variables: z.array(z.string()),
+  estimatedMinutes: z.number().positive(),
+  steps: z.array(step).min(1),
+  explanation: z.object({
+    summary: z.string(),
+    levels: z.object({
+      intuitive: z.string(),
+      highSchool: z.string(),
+      undergraduate: z.string(),
+      advanced: z.string(),
+      practice: z.string(),
+    }),
+    example: z.array(z.string()).min(2),
+    formulas: z.array(z.string()),
+  }),
+  commonMistakes: z.array(z.string()).min(1),
+  advanced: z.string(),
+  relatedUnits: z.array(z.string()),
+  reviewQuestions: z.array(question).min(1),
+});
+export type Mission = z.infer<typeof missionSchema>;
+
+export const worldSchema = z.object({
+  id: z.string().regex(/^W\d{2}$/),
+  title: z.string(),
+  goal: z.string(),
+  prerequisites: z.array(z.string()),
+  phase: z.number().int().min(0).max(13),
+  topics: z.array(z.string()).min(1),
+  experiments: z.array(z.string()).min(1),
+  /** 実際に学習できる項目。ここに無い項目は未実装と表示する。 */
+  implemented: z.array(z.object({ topic: z.string(), missions: z.array(z.string()) })).default([]),
+});
+export type World = z.infer<typeof worldSchema>;
+
+export const glossarySchema = z.object({
+  id: z.string(),
+  term: z.string(),
+  english: z.string(),
+  definition: z.string(),
+  aliases: z.array(z.string()).default([]),
+});
+export type GlossaryEntry = z.infer<typeof glossarySchema>;
+
+export const misconceptionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  why: z.string(),
+  detect: choiceQuestion,
+  experiment: z.object({ preset: z.string(), instruction: z.string() }),
+  principle: z.string(),
+  conditions: z.string(),
+  recheck: choiceQuestion,
+  world: z.string(),
+});
+export type Misconception = z.infer<typeof misconceptionSchema>;
+
+export const formulaSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  latex: z.string(),
+  meaning: z.string(),
+  variables: z.array(z.object({ symbol: z.string(), meaning: z.string(), unit: z.string() })).min(1),
+  derivation: z.array(z.string()).min(1),
+  conditions: z.string(),
+  example: z.string(),
+  graph: z.object({
+    title: z.string(),
+    x: z.object({ label: z.string(), unit: z.string(), min: z.number(), max: z.number() }),
+    y: z.object({ label: z.string(), unit: z.string() }),
+    series: z.array(z.object({ label: z.string(), f: z.custom<(x: number) => number>((v) => typeof v === 'function') })).min(1),
+  }),
+  tryIt: z.object({ preset: z.string(), instruction: z.string() }),
+  notApplicable: z.string(),
+  related: z.array(z.string()),
+  practice: z.string(),
+});
+export type Formula = z.infer<typeof formulaSchema>;
