@@ -1,0 +1,121 @@
+/**
+ * 回路データの型。
+ * 位置(x, y, rotation)は表示専用であり、電気的接続はwiresの端子参照だけで決まる。
+ */
+
+export type ComponentKind =
+  | 'resistor'
+  | 'vsource'
+  | 'isource'
+  | 'switch'
+  | 'ground'
+  | 'ammeter'
+  | 'voltmeter'
+  | 'ohmmeter'
+  | 'port'
+  | 'junction';
+
+export type Rotation = 0 | 90 | 180 | 270;
+export type ParamValue = number | boolean | string;
+
+export interface CircuitComponent {
+  id: string;
+  kind: ComponentKind;
+  label: string;
+  x: number;
+  y: number;
+  rotation: Rotation;
+  params: Record<string, ParamValue>;
+  /** falseの部品は回路から取り外したものとして扱う。 */
+  enabled: boolean;
+  /** 課題で固定された部品。削除と無効化を禁止する。 */
+  fixed?: boolean | undefined;
+  /** 課題で変更を禁止したパラメータ名。 */
+  lockedParams?: string[] | undefined;
+}
+
+export interface TerminalRef {
+  component: string;
+  terminal: string;
+}
+
+export interface Wire {
+  id: string;
+  from: TerminalRef;
+  to: TerminalRef;
+}
+
+export interface CircuitDocument {
+  schemaVersion: 1;
+  id: string;
+  name: string;
+  components: CircuitComponent[];
+  wires: Wire[];
+}
+
+export type DiagnosticCode =
+  | 'EMPTY_CIRCUIT'
+  | 'MISSING_GROUND'
+  | 'INVALID_PARAMETER'
+  | 'BROKEN_REFERENCE'
+  | 'UNWIRED_COMPONENT'
+  | 'UNCONNECTED_TERMINAL'
+  | 'FLOATING_NODES'
+  | 'SHORTED_SOURCE'
+  | 'CONFLICTING_SOURCES'
+  | 'INDETERMINATE_LOOP'
+  | 'CURRENT_SOURCE_OPEN'
+  | 'SINGULAR_MATRIX'
+  | 'NUMERICAL_ERROR'
+  | 'ILL_CONDITIONED'
+  | 'METER_UNDEFINED'
+  | 'OHMMETER_POWERED'
+  | 'DUPLICATE_PORT';
+
+export interface Diagnostic {
+  code: DiagnosticCode;
+  severity: 'error' | 'warning';
+  message: string;
+  /** 学習者が次に確認すべきこと。 */
+  advice: string;
+  componentIds: string[];
+}
+
+/**
+ * 受動符号規約に従う部品の状態。
+ * v = 第1端子の電位 - 第2端子の電位、i = 第1端子へ流れ込む電流、p = v * i。
+ * p > 0 は消費、p < 0 は供給を表す。
+ */
+export interface ElementState {
+  v: number | null;
+  i: number | null;
+  p: number | null;
+}
+
+export interface SolutionQuality {
+  /** 各節点のKCL残差を、その節点に出入りする電流の絶対値和で割った最大値。 */
+  maxRelativeKclResidual: number;
+  /** 全部品の電力和を、電力の絶対値和で割った値。 */
+  relativePowerResidual: number;
+  /** 平衡化後の係数行列の条件数の推定値。 */
+  conditionEstimate: number;
+}
+
+export type OhmReading =
+  | { status: 'value'; ohms: number }
+  | { status: 'open' }
+  | { status: 'invalid'; reason: string };
+
+export interface SimulationResult {
+  status: 'ok' | 'error';
+  diagnostics: Diagnostic[];
+  /** 端子キー("部品ID:端子ID")から節点番号への対応。 */
+  terminalNode: Record<string, number>;
+  /** 節点電位。基準電位とつながらない節点はnull。 */
+  nodeVoltages: Array<number | null>;
+  elements: Record<string, ElementState>;
+  ohmReadings: Record<string, OhmReading>;
+  quality: SolutionQuality | null;
+}
+
+export const terminalKey = (component: string, terminal: string): string => `${component}:${terminal}`;

@@ -1,0 +1,345 @@
+import type { Unit } from '../units/si';
+import type { CircuitComponent, ComponentKind, ParamValue } from './types';
+
+export interface TerminalSpec {
+  id: string;
+  label: string;
+  /** 回転前の相対位置(px)。グリッド幅20の整数倍。 */
+  dx: number;
+  dy: number;
+}
+
+export interface NumberParamSpec {
+  type: 'number';
+  key: string;
+  label: string;
+  unit: Unit;
+  default: number;
+  min: number;
+  max: number;
+  /** スライダーで扱う範囲。直接入力ではmin～maxまで指定できる。 */
+  slider: { min: number; max: number; scale: 'linear' | 'log'; step?: number };
+}
+
+export interface BooleanParamSpec {
+  type: 'boolean';
+  key: string;
+  label: string;
+  default: boolean;
+  onLabel: string;
+  offLabel: string;
+}
+
+export interface TextParamSpec {
+  type: 'text';
+  key: string;
+  label: string;
+  default: string;
+}
+
+export type ParamSpec = NumberParamSpec | BooleanParamSpec | TextParamSpec;
+
+export interface ComponentSpec {
+  kind: ComponentKind;
+  nameJa: string;
+  nameEn: string;
+  prefix: string;
+  category: '基本部品' | '電源' | '測定器' | '補助';
+  terminals: TerminalSpec[];
+  defaultRotation: 0 | 90 | 180 | 270;
+  params: ParamSpec[];
+  principle: string;
+  /** LaTeX形式。 */
+  mathModel: string;
+  purpose: string;
+  validRange: string;
+  simplification: string;
+  misconception: string;
+  relatedWorlds: string[];
+}
+
+const TWO_TERMINALS = (a: string, b: string, la: string, lb: string): TerminalSpec[] => [
+  { id: a, label: la, dx: -40, dy: 0 },
+  { id: b, label: lb, dx: 40, dy: 0 },
+];
+
+const IDEAL_PARAM = (label: string): BooleanParamSpec => ({
+  type: 'boolean',
+  key: 'ideal',
+  label,
+  default: true,
+  onLabel: '理想',
+  offLabel: '非理想(内部抵抗あり)',
+});
+
+export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
+  resistor: {
+    kind: 'resistor',
+    nameJa: '抵抗',
+    nameEn: 'Resistor',
+    prefix: 'R',
+    category: '基本部品',
+    terminals: TWO_TERMINALS('a', 'b', '端子1', '端子2'),
+    defaultRotation: 0,
+    params: [
+      {
+        type: 'number',
+        key: 'resistance',
+        label: '抵抗値',
+        unit: 'Ω',
+        default: 1000,
+        min: 1e-3,
+        max: 1e9,
+        slider: { min: 10, max: 1e5, scale: 'log' },
+      },
+    ],
+    principle: '電荷が材料中を移動するときにエネルギーを失い、熱へ変わる。両端の電圧と電流が比例する。',
+    mathModel: 'v = R\\,i,\\qquad p = R\\,i^2 = \\frac{v^2}{R}',
+    purpose: '電流の制限、電圧の分割、電流から電圧への変換。',
+    validRange: '1 mΩ～1 GΩ。温度が一定で、電圧と電流が比例する範囲。',
+    simplification: '温度による抵抗変化、定格電力、公差、寄生容量、寄生インダクタンスを無視する。',
+    misconception: '抵抗は電流を消費しない。流れ込む電流と流れ出る電流は等しく、減るのは電位とエネルギーである。',
+    relatedWorlds: ['W01', 'W02'],
+  },
+  vsource: {
+    kind: 'vsource',
+    nameJa: '直流電圧源',
+    nameEn: 'DC voltage source',
+    prefix: 'V',
+    category: '電源',
+    terminals: TWO_TERMINALS('p', 'n', '正極', '負極'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number',
+        key: 'voltage',
+        label: '起電力',
+        unit: 'V',
+        default: 5,
+        min: -1000,
+        max: 1000,
+        slider: { min: 0, max: 20, scale: 'linear', step: 0.5 },
+      },
+      {
+        type: 'number',
+        key: 'internalResistance',
+        label: '内部抵抗',
+        unit: 'Ω',
+        default: 0,
+        min: 0,
+        max: 1e6,
+        slider: { min: 0, max: 100, scale: 'linear', step: 1 },
+      },
+    ],
+    principle: '両端の電位差を起電力で決まる値に保つ。流れる電流は接続した回路で決まる。',
+    mathModel: 'v = E + r\\,i\\quad(\\text{供給時は } i<0)',
+    purpose: '回路へエネルギーを供給する。',
+    validRange: '-1000 V～1000 V、内部抵抗0 Ω～1 MΩ。',
+    simplification: '最大電流、残量による電圧低下、保護回路を無視する。内部抵抗0 Ωは理想電圧源である。',
+    misconception: '電池が常に一定の電流を供給するわけではない。電流は負荷の抵抗によって変わる。',
+    relatedWorlds: ['W02'],
+  },
+  isource: {
+    kind: 'isource',
+    nameJa: '直流電流源',
+    nameEn: 'DC current source',
+    prefix: 'I',
+    category: '電源',
+    terminals: TWO_TERMINALS('p', 'n', '流出端子', '流入端子'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number',
+        key: 'current',
+        label: '電流',
+        unit: 'A',
+        default: 0.01,
+        min: -100,
+        max: 100,
+        slider: { min: 0, max: 0.05, scale: 'linear', step: 0.001 },
+      },
+    ],
+    principle: '流れる電流を設定値に保つ。両端の電圧は接続した回路で決まる。',
+    mathModel: 'i = -I_s',
+    purpose: '一定電流の供給、重ね合わせの原理やノートン等価回路の実験。',
+    validRange: '-100 A～100 A。',
+    simplification: '出力できる電圧の上限と内部抵抗(並列)を無視する。',
+    misconception: '開放した理想電流源は動作を決められない。必ず電流の戻り道が必要である。',
+    relatedWorlds: ['W02'],
+  },
+  switch: {
+    kind: 'switch',
+    nameJa: 'スイッチ',
+    nameEn: 'Switch',
+    prefix: 'S',
+    category: '基本部品',
+    terminals: TWO_TERMINALS('a', 'b', '端子1', '端子2'),
+    defaultRotation: 0,
+    params: [
+      { type: 'boolean', key: 'closed', label: '状態', default: true, onLabel: '閉(導通)', offLabel: '開(遮断)' },
+    ],
+    principle: '接点を機械的に開閉し、電流の経路をつなぐ、または断つ。',
+    mathModel: '\\text{閉: } v = 0,\\qquad \\text{開: } i = 0',
+    purpose: '回路の動作と停止、条件の切替。',
+    validRange: '直流定常状態。切替の瞬間は扱わない。',
+    simplification: '接触抵抗、チャタリング、アークを無視する。',
+    misconception: '開いたスイッチの両端にも電圧は現れる。電圧があっても経路がなければ電流は流れない。',
+    relatedWorlds: ['W02', 'W15'],
+  },
+  ground: {
+    kind: 'ground',
+    nameJa: '接地(基準電位)',
+    nameEn: 'Ground / Reference',
+    prefix: 'GND',
+    category: '基本部品',
+    terminals: [{ id: 'g', label: '基準', dx: 0, dy: 0 }],
+    defaultRotation: 0,
+    params: [],
+    principle: '回路内の1点を電位0 Vの基準として選ぶ。',
+    mathModel: 'V_{\\mathrm{ref}} = 0',
+    purpose: '各節点の電位を数値で表すための基準を与える。',
+    validRange: '複数配置した接地は、すべて同じ節点として扱う。',
+    simplification: '接地配線の抵抗と電位差を無視する。',
+    misconception: '回路図の接地は、必ずしも地球(大地)との接続を意味しない。',
+    relatedWorlds: ['W01', 'W02', 'W18'],
+  },
+  ammeter: {
+    kind: 'ammeter',
+    nameJa: '電流計',
+    nameEn: 'Ammeter',
+    prefix: 'A',
+    category: '測定器',
+    terminals: TWO_TERMINALS('p', 'n', '+端子', '-端子'),
+    defaultRotation: 0,
+    params: [
+      IDEAL_PARAM('モデル'),
+      {
+        type: 'number',
+        key: 'internalResistance',
+        label: '内部抵抗(非理想時)',
+        unit: 'Ω',
+        default: 1,
+        min: 1e-3,
+        max: 1e4,
+        slider: { min: 0.1, max: 100, scale: 'log' },
+      },
+    ],
+    principle: '測りたい電流を自分の中に通して測る。そのため回路を切り開いて直列に入れる。',
+    mathModel: '\\text{理想: } v = 0,\\qquad \\text{非理想: } v = r_A\\,i',
+    purpose: '枝電流の測定。+端子から-端子へ流れる向きを正とする。',
+    validRange: '直流。測定範囲の上限は設けない。',
+    simplification: '分解能、確度、ヒューズを無視する。',
+    misconception: '並列に接続すると、理想電流計は導線と同じになり、短絡を起こす。',
+    relatedWorlds: ['W02', 'W14'],
+  },
+  voltmeter: {
+    kind: 'voltmeter',
+    nameJa: '電圧計',
+    nameEn: 'Voltmeter',
+    prefix: 'VM',
+    category: '測定器',
+    terminals: TWO_TERMINALS('p', 'n', '+端子', '-端子'),
+    defaultRotation: 0,
+    params: [
+      IDEAL_PARAM('モデル'),
+      {
+        type: 'number',
+        key: 'internalResistance',
+        label: '内部抵抗(非理想時)',
+        unit: 'Ω',
+        default: 1e7,
+        min: 1,
+        max: 1e9,
+        slider: { min: 1e3, max: 1e8, scale: 'log' },
+      },
+    ],
+    principle: '2点間の電位差を測る。回路に電流をほとんど流さないよう、並列に接続する。',
+    mathModel: '\\text{理想: } i = 0,\\qquad \\text{非理想: } i = \\frac{v}{r_V}',
+    purpose: '部品両端の電圧、節点間の電位差の測定。',
+    validRange: '直流。測定範囲の上限は設けない。',
+    simplification: '分解能、確度、入力容量を無視する。',
+    misconception: '直列に入れると、理想電圧計は電流を止め、回路の動作を変えてしまう。',
+    relatedWorlds: ['W02', 'W14'],
+  },
+  ohmmeter: {
+    kind: 'ohmmeter',
+    nameJa: '抵抗計',
+    nameEn: 'Ohmmeter',
+    prefix: 'OM',
+    category: '測定器',
+    terminals: TWO_TERMINALS('p', 'n', '端子1', '端子2'),
+    defaultRotation: 0,
+    params: [],
+    principle: '測定器が内部から既知の電流を流し、生じた電圧との比から抵抗を求める。',
+    mathModel: 'R_{\\mathrm{eq}} = \\frac{v_{\\mathrm{test}}}{i_{\\mathrm{test}}}',
+    purpose: '2点間の合成抵抗の測定。電源を外した状態で使う。',
+    validRange: '抵抗、スイッチ、測定器だけからなる回路。',
+    simplification: '測定電流による発熱とリード線の抵抗を無視する。',
+    misconception: '回路に組み込んだまま測ると、目的の抵抗だけでなく並列経路も含めた値になる。',
+    relatedWorlds: ['W02', 'W14'],
+  },
+  port: {
+    kind: 'port',
+    nameJa: '測定点ラベル',
+    nameEn: 'Node label',
+    prefix: 'P',
+    category: '補助',
+    terminals: [{ id: 't', label: '測定点', dx: 0, dy: 0 }],
+    defaultRotation: 0,
+    params: [{ type: 'text', key: 'name', label: '名前', default: 'OUT' }],
+    principle: '節点に名前を付ける。電流は流れない。',
+    mathModel: 'i = 0',
+    purpose: '出力点など、判定や説明の対象となる節点の明示。',
+    validRange: '同じ名前のラベルどうしは接続されない。',
+    simplification: 'なし。',
+    misconception: '名前が同じでも、配線しない限り電気的にはつながらない。',
+    relatedWorlds: ['W02'],
+  },
+  junction: {
+    kind: 'junction',
+    nameJa: '接続点',
+    nameEn: 'Junction',
+    prefix: 'J',
+    category: '補助',
+    terminals: [{ id: 't', label: '接続点', dx: 0, dy: 0 }],
+    defaultRotation: 0,
+    params: [],
+    principle: '導線どうしをつなぐ点。ここで電流が分かれたり合流したりする。',
+    mathModel: '\\sum_k i_k = 0',
+    purpose: '配線の分岐。',
+    validRange: '導線の抵抗を0とみなせる範囲。',
+    simplification: '導線の抵抗を無視する。',
+    misconception: '図の上で交差しているだけの線は接続されていない。黒丸がある点だけが接続点である。',
+    relatedWorlds: ['W02'],
+  },
+};
+
+/** 将来の実装候補。操作可能な部品とは別に「未実装」と表示する。 */
+export const PLANNED_COMPONENTS: ReadonlyArray<{ category: string; names: string[]; phase: number }> = [
+  { category: '受動素子', names: ['可変抵抗', 'コンデンサ', 'コイル'], phase: 3 },
+  { category: '信号源', names: ['交流電圧源', 'パルス電圧源'], phase: 4 },
+  { category: '半導体', names: ['ダイオード', 'LED', 'トランジスタ', 'MOSFET'], phase: 6 },
+  { category: 'アナログ・デジタル', names: ['オペアンプ', '論理ゲート', 'フリップフロップ'], phase: 7 },
+  { category: '電気機器', names: ['変圧器', 'DCモーター', '仮想バッテリー'], phase: 9 },
+];
+
+export function defaultParams(kind: ComponentKind): Record<string, ParamValue> {
+  return Object.fromEntries(COMPONENT_LIBRARY[kind].params.map((p) => [p.key, p.default]));
+}
+
+/** 不正な値の説明を返す。問題がなければnull。 */
+export function validateParam(spec: ParamSpec, value: ParamValue | undefined): string | null {
+  if (spec.type === 'boolean') return typeof value === 'boolean' ? null : `${spec.label}の指定が不正です。`;
+  if (spec.type === 'text') {
+    return typeof value === 'string' && value.trim() !== '' && value.length <= 12
+      ? null
+      : `${spec.label}は1～12文字で指定してください。`;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) return `${spec.label}が数値ではありません。`;
+  if (value < spec.min || value > spec.max) {
+    return `${spec.label}は${spec.min}～${spec.max} ${spec.unit}の範囲で指定してください。`;
+  }
+  return null;
+}
+
+export const numParam = (c: CircuitComponent, key: string): number => c.params[key] as number;
