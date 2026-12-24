@@ -36,7 +36,6 @@ export const progressSchema = z.object({
   startedAt: z.number(),
   completedAt: z.number().nullable(),
   updatedAt: z.number(),
-  activeSeconds: z.number().nonnegative(),
 });
 export type MissionProgress = z.infer<typeof progressSchema>;
 

@@ -1,0 +1,527 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSettings } from '../../app/settings';
+import { COMPONENT_LIBRARY } from '../../engine/circuit/library';
+import {
+  terminalKey,
+  type CircuitComponent,
+  type CircuitDocument,
+  type ComponentKind,
+  type SimulationResult,
+  type TerminalRef,
+} from '../../engine/circuit/types';
+import { computeWireCurrents } from '../../engine/circuit/wireCurrents';
+import { formatSI } from '../../engine/units/si';
+import { flowSegments, junctionDots, routeWires, snap, terminalPosition, type FlowSegment, type Point } from './geometry';
+import { useLab } from './store';
+import { ComponentSymbol } from './Symbol';
+
+interface View {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+const MIN_SCALE = 0.3;
+const MAX_SCALE = 3;
+/** これ未満の電流は、数値誤差と区別できないため流れとして描かない。 */
+const VISIBLE_CURRENT = 1e-12;
+
+function boundsOf(doc: CircuitDocument) {
+  const xs = doc.components.map((c) => c.x);
+  const ys = doc.components.map((c) => c.y);
+  if (xs.length === 0) return { x: 0, y: 0, width: 800, height: 500 };
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { x: minX - 90, y: minY - 80, width: maxX - minX + 220, height: maxY - minY + 160 };
+}
+
+export function Canvas({ sim }: { sim: SimulationResult | null }) {
+  const doc = useLab((s) => s.doc);
+  const selection = useLab((s) => s.selection);
+  const selectedWire = useLab((s) => s.selectedWire);
+  const placing = useLab((s) => s.placing);
+  const wiring = useLab((s) => s.wiring);
+  const loadCount = useLab((s) => s.loadCount);
+  const lab = useLab.getState;
+  const settings = useSettings();
+
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
+  const [pointer, setPointer] = useState<Point | null>(null);
+  const drag = useRef<
+    | { mode: 'pan'; clientX: number; clientY: number; view: View }
+    | { mode: 'move'; origin: Point; applied: Point; key: string }
+    | { mode: 'wire'; from: TerminalRef; origin: Point }
+    | null
+  >(null);
+
+  const fit = () => {
+    const box = svgRef.current?.getBoundingClientRect();
+    if (!box || box.width === 0) return;
+    const b = boundsOf(lab().doc);
+    const scale = Math.min(1.4, Math.max(MIN_SCALE, Math.min(box.width / b.width, box.height / b.height)));
+    setView({
+      scale,
+      x: b.x + b.width / 2 - box.width / 2 / scale,
+      y: b.y + b.height / 2 - box.height / 2 / scale,
+    });
+  };
+  // 回路を読み込んだときだけ全体表示に合わせ、編集中は視点を動かさない。
+  useEffect(fit, [loadCount]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toWorld = (clientX: number, clientY: number): Point => {
+    const box = svgRef.current!.getBoundingClientRect();
+    return { x: view.x + (clientX - box.left) / view.scale, y: view.y + (clientY - box.top) / view.scale };
+  };
+
+  const zoom = (factor: number, clientX?: number, clientY?: number) => {
+    const box = svgRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const cx = (clientX ?? box.left + box.width / 2) - box.left;
+    const cy = (clientY ?? box.top + box.height / 2) - box.top;
+    setView((v) => {
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor));
+      return { scale, x: v.x + cx / v.scale - cx / scale, y: v.y + cy / v.scale - cy / scale };
+    });
+  };
+
+  // ReactのonWheelは受動リスナーのため、ページのスクロールを止めるには直接登録する。
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoom(event.deltaY < 0 ? 1.12 : 1 / 1.12, event.clientX, event.clientY);
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const netOf = useMemo(() => {
+    // 解析が失敗した回路でも配線を描けるよう、接続情報だけを使う。
+    return (key: string) => String(sim?.terminalNode[key] ?? key);
+  }, [sim]);
+  const routes = useMemo(() => routeWires(doc, netOf), [doc, netOf]);
+  const dots = useMemo(() => junctionDots(routes), [routes]);
+  const flows = useMemo<FlowSegment[]>(() => {
+    if (!sim || sim.status !== 'ok' || settings.flow === 'none') return [];
+    const segments = flowSegments(routes, computeWireCurrents(doc, sim));
+    for (const c of doc.components) {
+      const terminals = COMPONENT_LIBRARY[c.kind].terminals;
+      const i = sim.elements[c.id]?.i;
+      if (terminals.length === 2 && i) {
+        segments.push({ from: terminalPosition(c, terminals[0]!.id), to: terminalPosition(c, terminals[1]!.id), current: i });
+      }
+    }
+    return segments.filter((s) => Math.abs(s.current) > VISIBLE_CURRENT);
+  }, [doc, sim, routes, settings.flow]);
+  const strongest = flows.reduce((max, s) => Math.max(max, Math.abs(s.current)), 0);
+
+  const wired = useMemo(
+    () => new Set(doc.wires.flatMap((w) => [terminalKey(w.from.component, w.from.terminal), terminalKey(w.to.component, w.to.terminal)])),
+    [doc.wires],
+  );
+  const problemIds = useMemo(
+    () => new Set((sim?.diagnostics ?? []).filter((d) => d.severity === 'error').flatMap((d) => d.componentIds)),
+    [sim],
+  );
+
+  const terminalAt = (p: Point): TerminalRef | null => {
+    let best: { ref: TerminalRef; d: number } | null = null;
+    for (const c of doc.components) {
+      for (const t of COMPONENT_LIBRARY[c.kind].terminals) {
+        const q = terminalPosition(c, t.id);
+        const d = Math.hypot(q.x - p.x, q.y - p.y);
+        if (d <= 11 && (!best || d < best.d)) best = { ref: { component: c.id, terminal: t.id }, d };
+      }
+    }
+    return best?.ref ?? null;
+  };
+
+  const capture = (event: React.PointerEvent) => svgRef.current?.setPointerCapture(event.pointerId);
+
+  const onBackgroundDown = (event: React.PointerEvent) => {
+    if (event.button !== 0 && event.button !== 1) return;
+    const p = toWorld(event.clientX, event.clientY);
+    if (placing) {
+      lab().addComponent(placing, p);
+      return;
+    }
+    if (wiring) {
+      // 何もない場所をクリックすると、接続点を置いて配線を続ける。
+      const id = lab().addComponent('junction', p);
+      if (id) {
+        const next = { component: id, terminal: 't' };
+        lab().connect(wiring, next);
+        lab().setWiring(next);
+      }
+      return;
+    }
+    lab().select([]);
+    drag.current = { mode: 'pan', clientX: event.clientX, clientY: event.clientY, view };
+    capture(event);
+  };
+
+  const onTerminalDown = (event: React.PointerEvent, terminal: TerminalRef) => {
+    if (event.button !== 0 || placing) return;
+    event.stopPropagation();
+    if (wiring) {
+      lab().connect(wiring, terminal);
+      return;
+    }
+    lab().setWiring(terminal);
+    const p = toWorld(event.clientX, event.clientY);
+    setPointer(p);
+    drag.current = { mode: 'wire', from: terminal, origin: p };
+    capture(event);
+  };
+
+  const onComponentDown = (event: React.PointerEvent, id: string) => {
+    if (event.button !== 0 || placing || wiring) return;
+    event.stopPropagation();
+    const { selection: current, select } = lab();
+    if (event.shiftKey) {
+      select(current.includes(id) ? current.filter((s) => s !== id) : [...current, id]);
+      return;
+    }
+    if (!current.includes(id)) select([id]);
+    drag.current = {
+      mode: 'move',
+      origin: toWorld(event.clientX, event.clientY),
+      applied: { x: 0, y: 0 },
+      key: `move:${event.timeStamp}`,
+    };
+    capture(event);
+  };
+
+  const onWireDown = (event: React.PointerEvent, wireId: string) => {
+    if (event.button !== 0 || placing) return;
+    event.stopPropagation();
+    if (wiring) {
+      const at = nearestOnRoute(wireId, toWorld(event.clientX, event.clientY));
+      const junction = at && lab().splitWire(wireId, at);
+      if (junction) lab().connect(wiring, junction);
+      return;
+    }
+    lab().selectWire(wireId);
+  };
+
+  const nearestOnRoute = (wireId: string, p: Point): Point | null => {
+    const route = routes.find((r) => r.id === wireId);
+    if (!route) return null;
+    let best: { point: Point; d: number } | null = null;
+    for (let i = 1; i < route.points.length; i++) {
+      const a = route.points[i - 1]!;
+      const b = route.points[i]!;
+      const q = {
+        x: snap(Math.min(Math.max(p.x, Math.min(a.x, b.x)), Math.max(a.x, b.x))),
+        y: snap(Math.min(Math.max(p.y, Math.min(a.y, b.y)), Math.max(a.y, b.y))),
+      };
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (!best || d < best.d) best = { point: q, d };
+    }
+    return best?.point ?? null;
+  };
+
+  const onMove = (event: React.PointerEvent) => {
+    const p = toWorld(event.clientX, event.clientY);
+    if (wiring || placing) setPointer(p);
+    const d = drag.current;
+    if (d?.mode === 'pan') {
+      setView({
+        ...d.view,
+        x: d.view.x - (event.clientX - d.clientX) / d.view.scale,
+        y: d.view.y - (event.clientY - d.clientY) / d.view.scale,
+      });
+    } else if (d?.mode === 'move') {
+      const total = { x: snap(p.x - d.origin.x), y: snap(p.y - d.origin.y) };
+      lab().moveSelection(total.x - d.applied.x, total.y - d.applied.y, d.key);
+      d.applied = total;
+    }
+  };
+
+  const onUp = (event: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.mode === 'move') lab().endCoalescing();
+    if (d?.mode === 'wire') {
+      const p = toWorld(event.clientX, event.clientY);
+      const target = terminalAt(p);
+      const moved = Math.hypot(p.x - d.origin.x, p.y - d.origin.y) > 14;
+      // ほとんど動かしていなければ、続けてもう一方の端子をクリックする操作とみなす。
+      if (!moved) return;
+      if (target) lab().connect(d.from, target);
+      else lab().setWiring(null);
+    }
+  };
+
+  const onDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    const kind = event.dataTransfer.getData('application/x-electron-lab') as ComponentKind;
+    if (kind in COMPONENT_LIBRARY) lab().addComponent(kind, toWorld(event.clientX, event.clientY));
+  };
+
+  const wiringStart = wiring
+    ? (() => {
+        const c = doc.components.find((x) => x.id === wiring.component);
+        return c ? terminalPosition(c, wiring.terminal) : null;
+      })()
+    : null;
+
+  return (
+    <div className="canvas-wrap">
+      <svg
+        ref={svgRef}
+        className={`canvas${placing ? ' placing' : ''}${wiring ? ' wiring' : ''}`}
+        role="application"
+        aria-label="回路エディタ"
+        data-testid="canvas"
+        onPointerDown={onBackgroundDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={() => (drag.current = null)}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={onDrop}
+      >
+        <defs>
+          <pattern
+            id="grid-dots"
+            width={20 * view.scale}
+            height={20 * view.scale}
+            patternUnits="userSpaceOnUse"
+            x={-view.x * view.scale - 10 * view.scale}
+            y={-view.y * view.scale - 10 * view.scale}
+          >
+            <circle cx={10 * view.scale} cy={10 * view.scale} r={0.9} className="grid-dot" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid-dots)" />
+        <g transform={`scale(${view.scale}) translate(${-view.x} ${-view.y})`}>
+          {routes.map((r) => (
+            <g key={r.id} className={`wire${selectedWire === r.id ? ' selected' : ''}`} onPointerDown={(e) => onWireDown(e, r.id)}>
+              <polyline className="wire-hit" points={r.points.map((p) => `${p.x},${p.y}`).join(' ')} />
+              <polyline className="wire-line" data-testid="wire" points={r.points.map((p) => `${p.x},${p.y}`).join(' ')} />
+            </g>
+          ))}
+          {dots.map((p) => (
+            <circle key={`${p.x},${p.y}`} cx={p.x} cy={p.y} r={4} className="junction" />
+          ))}
+
+          {flows.map((s, i) => (
+            <FlowLine
+              key={i}
+              segment={s}
+              strongest={strongest}
+              reverse={settings.flow === 'electron'}
+              playing={settings.animationPlaying}
+              speed={settings.animationSpeed}
+            />
+          ))}
+
+          {doc.components.map((c) => (
+            <ComponentView
+              key={c.id}
+              component={c}
+              sim={sim}
+              selected={selection.includes(c.id)}
+              problem={problemIds.has(c.id)}
+              onPointerDown={(e) => onComponentDown(e, c.id)}
+            />
+          ))}
+
+          {settings.showPotential && sim?.status === 'ok' && <Potentials doc={doc} sim={sim} />}
+
+          {doc.components.flatMap((c) =>
+            COMPONENT_LIBRARY[c.kind].terminals.map((t) => {
+              const p = terminalPosition(c, t.id);
+              const key = terminalKey(c.id, t.id);
+              const active = wiring?.component === c.id && wiring.terminal === t.id;
+              return (
+                <circle
+                  key={key}
+                  cx={p.x}
+                  cy={p.y}
+                  r={active ? 7 : wired.has(key) ? 3.5 : 5}
+                  className={`terminal${wired.has(key) ? ' connected' : ' open'}${active ? ' active' : ''}`}
+                  data-terminal={`${c.label}.${t.id}`}
+                  onPointerDown={(e) => onTerminalDown(e, { component: c.id, terminal: t.id })}
+                >
+                  <title>{`${c.label} ${t.label}${wired.has(key) ? '' : '(未接続)'}`}</title>
+                </circle>
+              );
+            }),
+          )}
+
+          {wiringStart && pointer && (
+            <line className="wire-preview" x1={wiringStart.x} y1={wiringStart.y} x2={pointer.x} y2={pointer.y} />
+          )}
+          {placing && pointer && (
+            <g className="ghost" transform={`translate(${snap(pointer.x)} ${snap(pointer.y)}) rotate(${COMPONENT_LIBRARY[placing].defaultRotation})`}>
+              <ComponentSymbol component={{ kind: placing, rotation: COMPONENT_LIBRARY[placing].defaultRotation, params: {} }} />
+            </g>
+          )}
+        </g>
+      </svg>
+
+      <div className="canvas-tools">
+        <button type="button" onClick={() => zoom(1.25)} aria-label="拡大">+</button>
+        <button type="button" onClick={() => zoom(0.8)} aria-label="縮小">-</button>
+        <button type="button" onClick={fit}>全体表示</button>
+      </div>
+      {(placing || wiring) && (
+        <div className="canvas-hint" role="status">
+          {placing
+            ? `${COMPONENT_LIBRARY[placing].nameJa}を置く場所をクリック(Escで中止)`
+            : '接続先の端子または配線をクリック(何もない場所なら曲がり角を作成、Escで中止)'}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FlowLine({ segment, strongest, reverse, playing, speed }: { segment: FlowSegment; strongest: number; reverse: boolean; playing: boolean; speed: number }) {
+  const forward = segment.current > 0 !== reverse;
+  const [a, b] = forward ? [segment.from, segment.to] : [segment.to, segment.from];
+  // 速さは電流の大きさの模式表示。桁の違いを見分けられるよう、回路内の最大電流に対する比の平方根を使う。
+  const ratio = Math.sqrt(Math.abs(segment.current) / strongest);
+  return (
+    <line
+      className={`flow${reverse ? ' electron' : ''}`}
+      x1={a.x}
+      y1={a.y}
+      x2={b.x}
+      y2={b.y}
+      style={{
+        animationDuration: `${Math.min(20, 0.7 / Math.max(ratio, 0.03) / speed).toFixed(3)}s`,
+        animationPlayState: playing ? 'running' : 'paused',
+      }}
+    />
+  );
+}
+
+function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | null {
+  const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
+  switch (c.kind) {
+    case 'resistor':
+      return formatSI(c.params.resistance as number, 'Ω');
+    case 'vsource': {
+      const r = c.params.internalResistance as number;
+      return `${formatSI(c.params.voltage as number, 'V')}${r > 0 ? `、内部${formatSI(r, 'Ω')}` : ''}`;
+    }
+    case 'isource':
+      return formatSI(c.params.current as number, 'A');
+    case 'switch':
+      return c.params.closed ? '閉' : '開';
+    case 'ammeter':
+      return state ? formatSI(state.i, 'A') : '--';
+    case 'voltmeter':
+      return state ? formatSI(state.v, 'V') : '--';
+    case 'ohmmeter': {
+      const r = sim?.status === 'ok' ? sim.ohmReadings[c.id] : undefined;
+      if (!r) return '--';
+      return r.status === 'value' ? formatSI(r.ohms, 'Ω') : r.status === 'open' ? '開放(∞)' : '測定不可';
+    }
+    case 'port':
+      return String(c.params.name);
+    default:
+      return null;
+  }
+}
+
+function ComponentView({ component: c, sim, selected, problem, onPointerDown }: {
+  component: CircuitComponent;
+  sim: SimulationResult | null;
+  selected: boolean;
+  problem: boolean;
+  onPointerDown: (event: React.PointerEvent) => void;
+}) {
+  const showVoltage = useSettings((s) => s.showVoltage);
+  const showCurrent = useSettings((s) => s.showCurrent);
+  const showPower = useSettings((s) => s.showPower);
+  const isMeter = c.kind === 'ammeter' || c.kind === 'voltmeter' || c.kind === 'ohmmeter';
+  const twoTerminal = COMPONENT_LIBRARY[c.kind].terminals.length === 2;
+  const vertical = c.rotation === 90 || c.rotation === 270;
+  const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
+
+  const value = mainValue(c, sim);
+  const extra: string[] = [];
+  if (state && twoTerminal && !isMeter) {
+    if (showVoltage) extra.push(`電圧 ${formatSI(state.v, 'V')}`);
+    if (showCurrent) extra.push(`電流 ${formatSI(state.i, 'A')}`);
+    if (showPower) {
+      const p = state.p;
+      extra.push(p !== null && p < 0 ? `供給 ${formatSI(-p, 'W')}` : `消費 ${formatSI(p, 'W')}`);
+    }
+  }
+
+  const anchor = vertical ? 'start' : 'middle';
+  const labelX = vertical ? 24 : 0;
+  const labelY = vertical ? -4 : -24;
+
+  return (
+    <g
+      className={`component${selected ? ' selected' : ''}${problem ? ' problem' : ''}${c.enabled ? '' : ' disabled'}`}
+      transform={`translate(${c.x} ${c.y})`}
+      data-component={c.label}
+      onPointerDown={onPointerDown}
+    >
+      <g transform={`rotate(${c.rotation})`}>
+        {twoTerminal ? (
+          <rect x={-30} y={-20} width={60} height={40} className="hit" />
+        ) : (
+          <rect x={-14} y={c.kind === 'port' ? -30 : -8} width={28} height={34} className="hit" />
+        )}
+        {problem && twoTerminal && <rect x={-34} y={-22} width={68} height={44} className="problem-box" />}
+        <ComponentSymbol component={c} />
+      </g>
+      {c.kind === 'port' && <text className="port-label" y={-17} textAnchor="middle">{value}</text>}
+      {c.kind === 'junction' && selected && <circle r={9} className="selection-ring" />}
+      {twoTerminal && (
+        <text className="component-label" x={labelX} y={labelY} textAnchor={anchor}>
+          <tspan className="name">{c.label}</tspan>
+          {isMeter ? (
+            <tspan className="reading" x={labelX} dy={vertical ? 16 : 0} dx={vertical ? 0 : undefined}>
+              {vertical ? value : ''}
+            </tspan>
+          ) : (
+            <tspan x={vertical ? labelX : undefined} dy={vertical ? 15 : 0} dx={vertical ? undefined : 6}>{value}</tspan>
+          )}
+        </text>
+      )}
+      {isMeter && !vertical && <text className="component-label reading" y={36} textAnchor="middle">{value}</text>}
+      {extra.map((line, i) => (
+        <text key={line} className="extra" x={labelX} y={(vertical ? 26 : 30) + i * 14} textAnchor={anchor}>{line}</text>
+      ))}
+      {!c.enabled && <path d="M-20 -20L20 20M20 -20L-20 20" className="disabled-mark" />}
+    </g>
+  );
+}
+
+/** 節点ごとに1か所だけ電位を表示する。 */
+function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult }) {
+  const chosen = new Map<number, Point>();
+  for (const c of doc.components) {
+    if (c.kind === 'junction') continue;
+    for (const t of COMPONENT_LIBRARY[c.kind].terminals) {
+      const node = sim.terminalNode[terminalKey(c.id, t.id)];
+      if (node === undefined || sim.nodeVoltages[node] == null) continue;
+      const p = terminalPosition(c, t.id);
+      const best = chosen.get(node);
+      // 上、次に左にある端子を優先し、表示位置を安定させる。
+      if (!best || p.y < best.y || (p.y === best.y && p.x < best.x)) chosen.set(node, p);
+    }
+  }
+  return (
+    <g className="potentials">
+      {[...chosen].map(([node, p]) => {
+        const text = formatSI(sim.nodeVoltages[node], 'V');
+        const width = text.length * 7 + 10;
+        return (
+          <g key={node} transform={`translate(${p.x - width - 4} ${p.y - 22})`}>
+            <rect width={width} height={16} />
+            <text x={width / 2} y={12} textAnchor="middle">{text}</text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}

@@ -1,0 +1,198 @@
+import { useMemo, useState } from 'react';
+import { createRow, type MeasurementRow } from '../../assessment/evaluate';
+import { Chart, type ChartSeries } from '../../components/Chart';
+import { Formula } from '../../components/Math';
+import { newId } from '../../engine/circuit/build';
+import type { SimulationResult } from '../../engine/circuit/types';
+import { formatSI, type Unit } from '../../engine/units/si';
+import { db } from '../../storage/db';
+import { dateStamp, downloadText } from '../../utils/download';
+import { buildColumns, linearFit, toCsv, type Column } from './columns';
+import { useLab } from './store';
+
+type Tab = 'records' | 'graph' | 'diagnostics' | 'basis';
+
+export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationResult | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
+  const [tab, setTab] = useState<Tab>('records');
+  const problems = sim?.diagnostics ?? [];
+  const columns = useMemo(() => buildColumns(rows), [rows]);
+  const tabs: Array<[Tab, string]> = [
+    ['records', `測定記録(${rows.length})`],
+    ['graph', 'グラフ'],
+    ['diagnostics', `診断(${problems.length})`],
+    ['basis', '計算の根拠'],
+  ];
+
+  const record = async () => {
+    if (sim?.status !== 'ok') return;
+    await db.measurements.put(createRow(newId('m'), Date.now(), context, stepId, useLab.getState().doc, sim));
+  };
+
+  return (
+    <div className="bottom-panel">
+      <div className="tabs" role="tablist" aria-label="実験結果">
+        {tabs.map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>
+        ))}
+        <span className="spacer" />
+        <button type="button" className="primary" onClick={record} disabled={sim?.status !== 'ok'}>現在の値を記録</button>
+      </div>
+      <div className="tab-body" role="tabpanel">
+        {tab === 'records' && <Records rows={rows} columns={columns} />}
+        {tab === 'graph' && <Graph rows={rows} columns={columns} />}
+        {tab === 'diagnostics' && <Diagnostics sim={sim} />}
+        {tab === 'basis' && <Basis sim={sim} />}
+      </div>
+    </div>
+  );
+}
+
+function Records({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
+  if (rows.length === 0) {
+    return <p className="empty">まだ記録がありません。条件を決めて「現在の値を記録」を押すと、ここに並びます。</p>;
+  }
+  return (
+    <>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>番号</th>
+              {columns.map((c) => <th key={c.key}>{c.label}<br /><small>[{c.unit}]</small></th>)}
+              <th><span className="visually-hidden">操作</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={row.id}>
+                <td>{i + 1}</td>
+                {columns.map((c) => {
+                  const value = c.get(row);
+                  return <td key={c.key} className="num">{value === null ? '-' : formatSI(value, c.unit)}</td>;
+                })}
+                <td>
+                  <button type="button" className="link" onClick={() => db.measurements.delete(row.id)} aria-label={`記録${i + 1}を削除`}>削除</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" onClick={() => downloadText(`electron-lab-${dateStamp()}.csv`, toCsv(rows), 'text/csv;charset=utf-8')}>
+        CSVで保存
+      </button>
+    </>
+  );
+}
+
+const slopeUnit = (y: Unit, x: Unit): Unit | null => {
+  if (y === 'A' && x === 'V') return 'S';
+  if (y === 'V' && x === 'A') return 'Ω';
+  return y === x ? '' : null;
+};
+
+function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
+  const pick = (test: (c: Column) => boolean) => columns.find(test)?.key ?? '';
+  const [chosen, setChosen] = useState<{ x?: string; y?: string; group?: string }>({});
+  const xKey = chosen.x ?? (pick((c) => c.key.startsWith('v:')) || pick(() => true));
+  const yKey = chosen.y ?? (pick((c) => c.key.startsWith('i:')) || pick((c) => c.key !== xKey));
+  const groupKey = chosen.group ?? pick((c) => c.role === 'condition' && c.unit === 'Ω');
+  const x = columns.find((c) => c.key === xKey);
+  const y = columns.find((c) => c.key === yKey);
+  const group = columns.find((c) => c.key === groupKey);
+
+  if (rows.length === 0 || !x || !y) return <p className="empty">記録が2件以上あると、関係をグラフで確認できます。</p>;
+
+  const groups = new Map<string, Array<{ x: number; y: number }>>();
+  for (const row of rows) {
+    const px = x.get(row);
+    const py = y.get(row);
+    if (px === null || py === null) continue;
+    const g = group?.get(row);
+    const label = group ? `${group.label.split(' ')[0]} = ${formatSI(g, group.unit)}` : '測定値';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label)!.push({ x: px, y: py });
+  }
+  const unit = slopeUnit(y.unit, x.unit);
+  const series: ChartSeries[] = [...groups].map(([label, points]) => ({ label, points, markers: true, fit: linearFit(points) ?? undefined }));
+
+  const selector = (label: string, value: string, key: 'x' | 'y' | 'group', none = false) => (
+    <label className="field inline">
+      {label}
+      <select value={value} onChange={(e) => setChosen({ ...chosen, [key]: e.target.value })}>
+        {none && <option value="">分けない</option>}
+        {columns.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
+    </label>
+  );
+
+  return (
+    <div className="graph">
+      <div className="graph-controls">
+        {selector('横軸', xKey, 'x')}
+        {selector('縦軸', yKey, 'y')}
+        {selector('系列', groupKey, 'group', true)}
+        <button type="button" onClick={() => setChosen({ ...chosen, x: yKey, y: xKey })}>軸を入れ替える</button>
+        <dl className="slopes">
+          {series.map((s) => (
+            <div key={s.label}>
+              <dt>{s.label}</dt>
+              <dd>
+                {s.fit
+                  ? unit === null ? `傾き ${Number(s.fit.slope.toPrecision(4))} ${y.unit}/${x.unit}` : `傾き ${formatSI(s.fit.slope, unit)}`
+                  : '傾きを求めるには、横軸の値が2種類以上必要'}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="note">直線は最小二乗法による近似です。</p>
+      </div>
+      <Chart title={`${x.label}と${y.label}の関係`} x={{ label: x.label, unit: x.unit }} y={{ label: y.label, unit: y.unit }} series={series} />
+    </div>
+  );
+}
+
+function Diagnostics({ sim }: { sim: SimulationResult | null }) {
+  const select = useLab((s) => s.select);
+  if (!sim) return <p className="empty">シミュレーションは停止中です。</p>;
+  if (sim.diagnostics.length === 0) return <p className="empty">問題は見つかっていません。</p>;
+  return (
+    <ul className="diagnostics">
+      {sim.diagnostics.map((d, i) => (
+        <li key={i} className={d.severity}>
+          <strong>{d.severity === 'error' ? 'エラー' : '注意'}: {d.message}</strong>
+          <p>{d.advice}</p>
+          {d.componentIds.length > 0 && (
+            <button type="button" onClick={() => select(d.componentIds)}>関係する部品を選択</button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Basis({ sim }: { sim: SimulationResult | null }) {
+  const q = sim?.quality;
+  return (
+    <div className="basis">
+      <dl className="about">
+        <dt>分類</dt><dd>理想化された物理モデルの数値解析(直流定常状態)</dd>
+        <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。</dd>
+        <dt>使用する方程式</dt>
+        <dd>
+          <Formula latex={'\\begin{bmatrix} G & B \\\\ C & D \\end{bmatrix}\\begin{bmatrix} v \\\\ i \\end{bmatrix} = \\begin{bmatrix} I_s \\\\ E \\end{bmatrix}'} block />
+        </dd>
+        <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。</dd>
+        <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、スイッチを切り替えた瞬間の変化。</dd>
+        <dt>数値誤差</dt>
+        <dd>
+          {q
+            ? `電流則の相対残差の最大値 ${q.maxRelativeKclResidual.toExponential(1)}、電力収支の相対残差 ${q.relativePowerResidual.toExponential(1)}、条件数の推定値 ${q.conditionEstimate.toExponential(1)}`
+            : '有効な解析結果がありません。'}
+        </dd>
+        <dt>実機との違い</dt>
+        <dd>実際の部品には公差、定格、発熱がある。このアプリの結果だけで、実機の安全性や定格への適合を判断してはならない。</dd>
+      </dl>
+    </div>
+  );
+}
