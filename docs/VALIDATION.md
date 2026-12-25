@@ -8,7 +8,7 @@
 |---|---|---|
 | 型検査 | `npm run typecheck` | エラー0件 |
 | 静的検査 | `npm run lint` | 指摘0件 |
-| 物理・教材・結合テスト | `npm test` | 111件中111件合格 |
+| 物理・教材・結合テスト | `npm test` | 110件中110件合格 |
 | ブラウザ操作テスト | `npm run test:e2e` | 12件中12件合格 |
 | ビルド | `npm run build` | 成功 |
 | 単一HTML | `npm run build:single` | ファイルを直接開き、計算、保存と再読込み、数式を確認。通信なし |

@@ -28,7 +28,7 @@
 
 ## テスト状況
 
-型検査と静的検査は指摘0件、`npm test`は111件、ブラウザ操作テストは12件がすべて合格。詳細は [VALIDATION.md](VALIDATION.md)。
+型検査と静的検査は指摘0件、`npm test`は110件、ブラウザ操作テストは12件がすべて合格。詳細は [VALIDATION.md](VALIDATION.md)。
 
 ## 既知の問題
 
