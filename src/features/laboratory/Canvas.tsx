@@ -340,7 +340,7 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
                   key={key}
                   cx={p.x}
                   cy={p.y}
-                  r={active ? 7 : wired.has(key) ? 3.5 : 5}
+                  r={active ? 7 : wired.has(key) ? 2 : 5}
                   className={`terminal${wired.has(key) ? ' connected' : ' open'}${active ? ' active' : ''}`}
                   data-terminal={`${c.label}.${t.id}`}
                   onPointerDown={(e) => onTerminalDown(e, { component: c.id, terminal: t.id })}
@@ -479,9 +479,7 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
         <text className="component-label" x={labelX} y={labelY} textAnchor={anchor}>
           <tspan className="name">{c.label}</tspan>
           {isMeter ? (
-            <tspan className="reading" x={labelX} dy={vertical ? 16 : 0} dx={vertical ? 0 : undefined}>
-              {vertical ? value : ''}
-            </tspan>
+            vertical && <tspan className="reading" x={labelX} dy={16}>{value}</tspan>
           ) : (
             <tspan x={vertical ? labelX : undefined} dy={vertical ? 15 : 0} dx={vertical ? undefined : 6}>{value}</tspan>
           )}
@@ -498,7 +496,7 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
 
 /** 節点ごとに1か所だけ電位を表示する。 */
 function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult }) {
-  const chosen = new Map<number, Point>();
+  const chosen = new Map<number, Point & { toRight: boolean }>();
   for (const c of doc.components) {
     if (c.kind === 'junction') continue;
     for (const t of COMPONENT_LIBRARY[c.kind].terminals) {
@@ -507,8 +505,18 @@ function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult 
       const p = terminalPosition(c, t.id);
       const best = chosen.get(node);
       // 上、次に左にある端子を優先し、表示位置を安定させる。
-      if (!best || p.y < best.y || (p.y === best.y && p.x < best.x)) chosen.set(node, p);
+      if (!best || p.y < best.y || (p.y === best.y && p.x < best.x)) {
+        // 部品と重ならないよう、横向きの部品の右端では右側に表示する。
+        chosen.set(node, { ...p, toRight: p.x > c.x });
+      }
     }
+  }
+  // 理想電流計の両側は同電位なので、片側だけに表示する。
+  for (const c of doc.components) {
+    if (c.kind !== 'ammeter') continue;
+    const [a, b] = COMPONENT_LIBRARY[c.kind].terminals.map((t) => sim.terminalNode[terminalKey(c.id, t.id)]);
+    if (a === undefined || b === undefined || a === b || !chosen.has(a) || !chosen.has(b)) continue;
+    if (formatSI(sim.nodeVoltages[a], 'V') === formatSI(sim.nodeVoltages[b], 'V')) chosen.delete(b);
   }
   return (
     <g className="potentials">
@@ -516,7 +524,7 @@ function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult 
         const text = formatSI(sim.nodeVoltages[node], 'V');
         const width = text.length * 7 + 10;
         return (
-          <g key={node} transform={`translate(${p.x - width - 4} ${p.y - 22})`}>
+          <g key={node} transform={`translate(${p.toRight ? p.x + 4 : p.x - width - 4} ${p.y - 22})`}>
             <rect width={width} height={16} />
             <text x={width / 2} y={12} textAnchor="middle">{text}</text>
           </g>

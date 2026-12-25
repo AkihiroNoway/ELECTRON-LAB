@@ -5,9 +5,19 @@ import type { World } from '../../content/schema';
 import { PLANNED_MISSIONS, WORLDS } from '../../content/worlds';
 import { useLearningData } from '../dashboard/Dashboard';
 
-const NODE = { width: 150, height: 46, gapX: 34, gapY: 14 };
+const NODE = { width: 128, height: 60, gapX: 30, gapY: 16 };
 
 const statusOf = (w: World): string => (w.implemented.length > 0 ? '一部実装済み' : `未実装(Phase ${w.phase}予定)`);
+
+const LINE_LENGTH = 9;
+
+/** 長い名称は、中黒を優先して2行に分ける。 */
+function titleLines(title: string): string[] {
+  if (title.length <= LINE_LENGTH) return [title];
+  const dot = title.lastIndexOf('・', LINE_LENGTH - 1);
+  const at = dot > 0 ? dot + 1 : title.length - LINE_LENGTH > 3 ? LINE_LENGTH - 1 : Math.ceil(title.length / 2);
+  return [title.slice(0, at), title.slice(at)];
+}
 
 /** 前提関係の深さを列として、学習の流れを左から右へ並べる。 */
 function layout() {
@@ -32,7 +42,7 @@ function layout() {
   return {
     position,
     width: 12 + (Math.max(...depth.values()) + 1) * (NODE.width + NODE.gapX) - NODE.gapX,
-    height: 12 + Math.max(...rows.values()) * (NODE.height + NODE.gapY) - NODE.gapY,
+    height: 12 + Math.max(...rows.values()) * (NODE.height + NODE.gapY),
   };
 }
 
@@ -59,7 +69,14 @@ export function CurriculumPage({ worldId }: { worldId: string | undefined }) {
               const y1 = a.y + NODE.height / 2;
               const y2 = b.y + NODE.height / 2;
               const bend = b.x - NODE.gapX / 2;
-              return <polyline key={`${p}-${w.id}`} className={related ? 'edge related' : 'edge'} points={`${x1},${y1} ${bend},${y1} ${bend},${y2} ${b.x},${y2}`} />;
+              // 列をまたぐ線は、間にあるワールドの裏を通らないよう、行のすき間を通す。
+              const lane = y1 + (NODE.height + NODE.gapY) / 2;
+              const exit = x1 + NODE.gapX / 4;
+              const adjacent = b.x - x1 <= NODE.gapX;
+              const points = adjacent
+                ? `${x1},${y1} ${bend},${y1} ${bend},${y2} ${b.x},${y2}`
+                : `${x1},${y1} ${exit},${y1} ${exit},${lane} ${bend},${lane} ${bend},${y2} ${b.x},${y2}`;
+              return <polyline key={`${p}-${w.id}`} className={related ? 'edge related' : 'edge'} points={points} />;
             }),
           )}
           {WORLDS.map((w) => {
@@ -77,7 +94,7 @@ export function CurriculumPage({ worldId }: { worldId: string | undefined }) {
               >
                 <rect width={NODE.width} height={NODE.height} />
                 <text x={8} y={17} className="node-id">{w.id}{w.implemented.length > 0 ? ' 一部実装済み' : ' 未実装'}</text>
-                <text x={8} y={36} textLength={w.title.length > 11 ? NODE.width - 16 : undefined} lengthAdjust="spacingAndGlyphs">{w.title}</text>
+                {titleLines(w.title).map((line, i) => <text key={line} x={8} y={34 + i * 16}>{line}</text>)}
               </g>
             );
           })}

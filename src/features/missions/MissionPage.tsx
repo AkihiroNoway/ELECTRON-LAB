@@ -150,20 +150,22 @@ function StepList({ mission, progress, current }: { mission: Mission; progress: 
 function Introduction({ mission }: { mission: Mission }) {
   const world = WORLDS.find((w) => w.id === mission.world);
   return (
-    <details open className="introduction">
-      <summary>このミッションについて</summary>
+    <div className="introduction">
       <p className="note">
         {world?.id} {world?.title}、難易度{mission.difficulty}/5、目安{mission.estimatedMinutes}分
         {mission.prerequisites.length > 0 && `、前提: ${mission.prerequisites.join('、')}`}
       </p>
       <RichText text={mission.background} />
+      <details>
+        <summary>到達目標と条件を見る</summary>
       <h3>到達目標</h3>
       <ul>{mission.objectives.map((o) => <li key={o}>{o}</li>)}</ul>
       <h3>固定条件</h3>
       <ul>{mission.fixedConditions.map((c) => <li key={c}>{c}</li>)}</ul>
       <h3>変えられるもの</h3>
       <p>{mission.variables.join('、')}</p>
-    </details>
+      </details>
+    </div>
   );
 }
 
