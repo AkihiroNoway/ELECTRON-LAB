@@ -204,7 +204,7 @@ tbody th { font-weight: normal; }
 .graph { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; }
 .graph-controls { flex: 0 1 250px; display: flex; flex-direction: column; gap: .4rem; align-items: flex-start; }
 .graph-controls select { max-width: 180px; }
-.graph .chart { flex: 1 1 380px; max-width: 640px; }
+.graph .chart { flex: 1 1 340px; max-width: 420px; }
 .slopes { margin: .2rem 0 0; } .slopes dt { font-weight: bold; } .slopes dd { margin: 0; }
 
 .chart { margin: .3rem 0; }

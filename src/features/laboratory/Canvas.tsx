@@ -101,7 +101,7 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
     return (key: string) => String(sim?.terminalNode[key] ?? key);
   }, [sim]);
   const routes = useMemo(() => routeWires(doc, netOf), [doc, netOf]);
-  const dots = useMemo(() => junctionDots(routes), [routes]);
+  const dots = useMemo(() => junctionDots(routes, doc, netOf), [routes, doc, netOf]);
   const flows = useMemo<FlowSegment[]>(() => {
     if (!sim || sim.status !== 'ok' || settings.flow === 'none') return [];
     const segments = flowSegments(routes, computeWireCurrents(doc, sim));
@@ -445,8 +445,10 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
   const value = mainValue(c, sim);
   const extra: string[] = [];
   if (state && twoTerminal && !isMeter) {
-    if (showVoltage) extra.push(`電圧 ${formatSI(state.v, 'V')}`);
-    if (showCurrent) extra.push(`電流 ${formatSI(state.i, 'A')}`);
+    const values: string[] = [];
+    if (showVoltage) values.push(formatSI(state.v, 'V'));
+    if (showCurrent) values.push(formatSI(state.i, 'A'));
+    if (values.length > 0) extra.push(values.join('、'));
     if (showPower) {
       const p = state.p;
       extra.push(p !== null && p < 0 ? `供給 ${formatSI(-p, 'W')}` : `消費 ${formatSI(p, 'W')}`);
@@ -455,7 +457,8 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
 
   const anchor = vertical ? 'start' : 'middle';
   const labelX = vertical ? 24 : 0;
-  const labelY = vertical ? -4 : -24;
+  // 縦向きでは、表示する行数に応じて全体を上へずらし、下の配線と重ならないようにする。
+  const labelY = vertical ? -4 - extra.length * 7 : -24;
 
   return (
     <g
@@ -487,7 +490,7 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
       )}
       {isMeter && !vertical && <text className="component-label reading" y={36} textAnchor="middle">{value}</text>}
       {extra.map((line, i) => (
-        <text key={line} className="extra" x={labelX} y={(vertical ? 26 : 30) + i * 14} textAnchor={anchor}>{line}</text>
+        <text key={line} className="extra" x={labelX} y={(vertical ? labelY + 30 : 30) + i * 14} textAnchor={anchor}>{line}</text>
       ))}
       {!c.enabled && <path d="M-20 -20L20 20M20 -20L-20 20" className="disabled-mark" />}
     </g>

@@ -5,7 +5,7 @@ import { computeWireCurrents } from '../../src/engine/circuit/wireCurrents';
 import { COMPONENT_LIBRARY } from '../../src/engine/circuit/library';
 import { terminalKey } from '../../src/engine/circuit/types';
 import { emptyDocument, useLab } from '../../src/features/laboratory/store';
-import { rotate, routeWires, terminalPosition } from '../../src/features/laboratory/geometry';
+import { junctionDots, rotate, routeWires, terminalPosition } from '../../src/features/laboratory/geometry';
 
 const lab = () => useLab.getState();
 beforeEach(() => lab().load(emptyDocument()));
@@ -89,6 +89,16 @@ describe('編集操作', () => {
 });
 
 describe('配線の描画', () => {
+  it('3つ以上の導体が集まる端子に黒丸を付け、2つだけの端子には付けない', () => {
+    const doc = PRESETS.find((p) => p.id === 'ohm')!.circuit;
+    const sim = simulate(doc);
+    const net = (key: string) => String(sim.terminalNode[key] ?? key);
+    const dots = junctionDots(routeWires(doc, net), doc, net);
+    const at = (label: string, terminal: string) => terminalPosition(doc.components.find((c) => c.label === label)!, terminal);
+    expect(dots).toContainEqual(at('R1', 'a')); // 電流計、R1、電圧計が集まる。
+    expect(dots).not.toContainEqual(at('V1', 'p')); // 電源と電流計だけ。
+  });
+
   it('4回の回転で元の座標に戻る', () => {
     let p = { x: 40, y: 20 };
     for (let i = 0; i < 4; i++) p = rotate(p, 90);

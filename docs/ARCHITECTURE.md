@@ -1,0 +1,63 @@
+# アーキテクチャ
+
+## 技術選定
+
+| 用途 | 採用 | 理由 |
+|---|---|---|
+| 画面 | React、TypeScript、Vite | 推奨構成。型で物理量や教材の誤りを減らす |
+| 状態管理 | Zustand | 回路の編集と履歴を、画面から独立して扱える |
+| 回路図とグラフ | 自作のSVG | 編集、選択、文字表示が容易。必要なグラフが折れ線だけなので、大きなグラフライブラリを導入しない |
+| 数式 | KaTeX | 同期処理で速く、通信なしで使える |
+| 検証 | Zod | 教材と読込みデータを実行時に検査する |
+| 保存 | IndexedDB(Dexie) | 履歴と回路の量に対応する。表示設定だけlocalStorageに置く |
+| 画面の切替え | 自作のハッシュ方式 | サーバー設定なしで動き、HTMLファイル単体でも開ける |
+| テスト | Vitest、Testing Library、Playwright | 計算、画面部品、実操作を分けて検査する |
+
+## 依存の向き
+
+```text
+features(画面) → assessment(判定) → engine(物理計算)
+       ↓               ↓
+    storage(保存)    content(教材)
+```
+
+`engine`は他のどの層にも依存しません。教材を追加するときは`content`だけを変更し、画面のコードには触れない構造です。
+
+## 解析の流れ
+
+1. `circuit/netlist.ts` 配線を素集合データ構造でまとめ、導線でつながった端子を1つの節点にする。
+2. `dc/solveNetlist.ts` 回路を電流の通り道ごとに分け、解けない構造を調べてから、MNAの連立方程式を作って解く。
+3. `solver/linear.ts` 行と列の大きさをそろえ、部分ピボット選択付きLU分解と1回の反復改良で解く。
+4. 解とは別に、部品の電流からKCLと電力収支を計算し、合わなければ結果を拒否する。
+5. `dc/simulate.ts` 測定器の読みと、学習者向けの診断を作る。
+
+## 配線の描画
+
+`features/laboratory/geometry.ts`が、部品を避ける直角の経路を探します。描画だけの処理で、電気的な接続に影響しません。配線が80本を超えると、応答を優先して単純なL字にします。導線ごとの電流は`circuit/wireCurrents.ts`が求めます。導線だけの閉路では配分が決まらないため、全導線の抵抗が等しいと仮定した表示専用の値です。
+
+## データモデル
+
+| 概念 | 実装 |
+|---|---|
+| Component、Terminal、Wire、Circuit | `engine/circuit/types.ts`、`library.ts` |
+| Node | 保存しない。配線から毎回求める |
+| SimulationResult | `engine/circuit/types.ts` |
+| World、LearningObjective、Prerequisite、Mission、Hint、Assessment | `content/schema.ts` |
+| Formula、Concept(用語、誤概念) | `content/schema.ts` |
+| Measurement、Attempt、LearningRecord、ReviewSchedule | `storage/types.ts` |
+| MasteryEvidence | 保存しない。解答履歴から毎回求める |
+| Lesson | ミッションの手順に統合 |
+| Waveform、Fault、SimulationConfig、ExperimentReport | 未実装。使う段階で定義する |
+
+## 保存データの互換性
+
+回路は`schemaVersion`、書き出したJSONは`version`を持ちます。新しい版のデータは読み込まずに理由を示します。形式を変えるときは`storage/backup.ts`の`MIGRATIONS`に変換関数を加えます。読込みは追加と上書きだけで、既存のデータを削除しません。
+
+## テスト方針
+
+| 層 | 場所 | 確かめること |
+|---|---|---|
+| 物理 | `tests/physics` | 手計算の値、保存則、不変性、異常回路 |
+| 教材 | `tests/content` | 参照の整合、正解値とシミュレーションの一致、模範設計の合格 |
+| 結合 | `tests/integration` | 編集操作、保存と復元、進捗、習熟度、配線の描画 |
+| 実操作 | `e2e` | ビルドしたアプリでの配置、配線、測定、ミッション完了、画面のはみ出し |

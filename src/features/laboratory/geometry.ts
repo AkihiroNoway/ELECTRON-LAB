@@ -256,8 +256,8 @@ class MinHeap {
   }
 }
 
-/** 同じ節点の配線が3方向以上から集まる点。接続を示す黒丸を描く。 */
-export function junctionDots(wires: RoutedWire[]): Point[] {
+/** 同じ節点の配線と部品の足が、合わせて3方向以上から集まる点。接続を示す黒丸を描く。 */
+export function junctionDots(wires: RoutedWire[], doc: CircuitDocument, netOf: (key: string) => string): Point[] {
   const directions = new Map<string, { point: Point; sides: Set<string> }>();
   for (const w of wires) {
     for (const [a, b] of unitEdges(w.points)) {
@@ -266,6 +266,13 @@ export function junctionDots(wires: RoutedWire[]): Point[] {
         if (!directions.has(key)) directions.set(key, { point: p, sides: new Set() });
         directions.get(key)!.sides.add(pointKey(q.x - p.x, q.y - p.y));
       }
+    }
+  }
+  for (const c of doc.components) {
+    if (c.kind === 'junction') continue;
+    for (const t of COMPONENT_LIBRARY[c.kind].terminals) {
+      const p = terminalPosition(c, t.id);
+      directions.get(`${netOf(terminalKey(c.id, t.id))}|${pointKey(p.x, p.y)}`)?.sides.add(`${c.id}.${t.id}`);
     }
   }
   return [...directions.values()].filter((d) => d.sides.size >= 3).map((d) => d.point);

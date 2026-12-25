@@ -43,7 +43,7 @@ export const useSettings = create<Settings>()(
       showPower: false,
       leftWidth: 220,
       rightWidth: 370,
-      bottomHeight: 230,
+      bottomHeight: 285,
       leftOpen: true,
       rightOpen: true,
       bottomOpen: true,
