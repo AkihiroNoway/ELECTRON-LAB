@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Formula } from '../../components/Math';
 import { COMPONENT_LIBRARY, validateParam, type NumberParamSpec } from '../../engine/circuit/library';
-import { isBlind, METER_KINDS, terminalKey, type CircuitComponent, type SimulationResult } from '../../engine/circuit/types';
+import { isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitComponent, type SimulationResult } from '../../engine/circuit/types';
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { useLab } from './store';
 
@@ -49,6 +49,9 @@ export function Inspector({ sim }: { sim: SimulationResult | null }) {
       {component.hidden && <p className="note">この部品の値は伏せられています。測定値から推定してください。</p>}
       {!visible && !component.hidden && <p className="note">表示している値は部品の表示値です。実際の状態は、測定器で確かめてください。</p>}
       {!component.hidden && spec.params.map((p) => {
+        // 切替えの時刻は、時間変化のある回路だけで意味を持つ。
+        if (component.kind === 'switch' && p.key !== 'closed' && !isDynamic(doc)) return null;
+        if (p.key === 'switchTime' && !component.params.scheduled) return null;
         const locked = component.lockedParams?.includes(p.key) ?? false;
         const value = component.params[p.key];
         if (p.type === 'number') return <NumberField key={p.key} component={component} spec={p} locked={locked} />;

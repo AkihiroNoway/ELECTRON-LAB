@@ -141,6 +141,11 @@ tbody th { font-weight: normal; }
 .steps .done button { border-left-color: var(--good); }
 .steps button[aria-current] { background: var(--accent-soft); font-weight: bold; }
 
+.time-bar button { padding: .2rem .6rem; }
+.time-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; padding: .3rem .7rem; border-bottom: 1px solid var(--line); font-size: .88rem; }
+.time-bar input[type='range'] { flex: 1 1 90px; min-width: 80px; }
+.time-bar output { min-width: 6.5rem; font-weight: bold; font-variant-numeric: tabular-nums; }
+.time-bar .note { margin: 0; }
 .canvas-wrap { position: relative; flex: 1; min-height: 120px; }
 .canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; background: var(--surface); user-select: none; font-size: 13px; }
 .canvas.placing, .canvas.wiring { cursor: crosshair; }
@@ -219,6 +224,11 @@ tbody th { font-weight: normal; }
 .chart .line.s1 { stroke: var(--s1); } .chart .line.s2 { stroke: var(--s2); } .chart .line.s3 { stroke: var(--s3); } .chart .line.s0 { stroke: var(--s0); }
 .chart .mark.s1 { fill: var(--s1); } .chart .mark.s2 { fill: var(--s2); } .chart .mark.s3 { fill: var(--s3); } .chart .mark.s0 { fill: var(--s0); }
 .chart .d1 { stroke-dasharray: 8 4; } .chart .d2 { stroke-dasharray: 3 3; }
+.chart .line.muted { stroke-width: 1.2; stroke-dasharray: 2 4; opacity: .75; }
+.chart svg.pickable { cursor: crosshair; touch-action: none; }
+.chart .cursor-line line { stroke: var(--text); stroke-width: 1.2; }
+.chart .mark-line line { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 3; }
+.chart .mark-line text { font-size: 11px; font-weight: bold; fill: var(--text); }
 .chart .tooltip rect { fill: var(--surface); stroke: var(--line-strong); }
 .chart .tooltip text { font-size: 11px; fill: var(--text); }
 .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .2rem 1rem; padding: 0; margin: .2rem 0; font-size: .85rem; }
@@ -279,3 +289,13 @@ tbody th { font-weight: normal; }
 .sweep .graph-controls { flex: 0 1 300px; flex-flow: row wrap; align-content: flex-start; }
 .sweep .slopes, .sweep .note { flex-basis: 100%; }
 .sweep input[type='text'] { width: 5rem; }
+
+/* 波形 */
+.scope { gap: .5rem .8rem; }
+.scope .graph-controls { flex: 0 1 215px; }
+.scope .chart { flex: 1 1 230px; max-width: 380px; }
+.scope button { padding: .2rem .5rem; }
+.scope .row { flex-wrap: wrap; }
+.scope-values th { text-align: left; font-weight: normal; }
+.scope-values td { min-width: 5.2rem; }
+.channel-list { list-style: none; margin: .2rem 0; padding: 0; columns: 2; }

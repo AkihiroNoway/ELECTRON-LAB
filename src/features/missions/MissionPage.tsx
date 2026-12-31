@@ -11,7 +11,7 @@ import { WORLDS } from '../../content/worlds';
 import { newProgress, updateProgress } from '../../storage/actions';
 import { db } from '../../storage/db';
 import type { MissionProgress } from '../../storage/types';
-import { LabShell, useSimulation } from '../laboratory/LabShell';
+import { LabShell } from '../laboratory/LabShell';
 import { emptyDocument, useLab, type Restriction } from '../laboratory/store';
 import { StepPanel } from './StepPanel';
 
@@ -43,7 +43,6 @@ export function MissionPage({ mission }: { mission: Mission }) {
 type Tab = 'task' | 'explanation';
 
 function MissionWorkspace({ mission, progress, step }: { mission: Mission; progress: MissionProgress; step: MissionStep }) {
-  const sim = useSimulation();
   const [tab, setTab] = useState<Tab>('task');
   const owner = circuitOwner(mission, step.id);
   const ownerId = owner?.id ?? null;
@@ -89,9 +88,9 @@ function MissionWorkspace({ mission, progress, step }: { mission: Mission; progr
 
   return (
     <LabShell
-      sim={sim}
       context={mission.id}
       stepId={step.id}
+      conceal={step.type === 'predict' && !step.questions.every((q) => progress.predictions[`${step.id}:${q.id}`])}
       toolbar={
         <>
           <span className="divider" />

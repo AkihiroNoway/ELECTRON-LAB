@@ -133,7 +133,7 @@ test('Mission 001～004を順に完了し、履歴と習熟度に反映される
   // 履歴は再読み込み後も残る
   await page.goto('/#/');
   await page.reload();
-  await expect(page.getByText('4/9')).toBeVisible();
+  await expect(page.getByText('4/12')).toBeVisible();
   await expect(page.locator('.figures')).toContainText('Junior Engineer');
   await expect(page.getByText(/直流回路解析: /)).toBeVisible();
   await expect(page.getByRole('link', { name: '電流は抵抗を通過すると消費される' })).toBeVisible();

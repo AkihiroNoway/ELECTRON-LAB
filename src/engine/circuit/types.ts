@@ -9,6 +9,8 @@ export type ComponentKind =
   | 'isource'
   | 'switch'
   | 'led'
+  | 'capacitor'
+  | 'inductor'
   | 'ground'
   | 'ammeter'
   | 'voltmeter'
@@ -63,6 +65,8 @@ export interface CircuitDocument {
   name: string;
   components: CircuitComponent[];
   wires: Wire[];
+  /** 時間変化を計算する条件。コンデンサかコイルを含む回路で使う。 */
+  transient?: { duration: number } | undefined;
 }
 
 export type DiagnosticCode =
@@ -86,7 +90,11 @@ export type DiagnosticCode =
   | 'LED_NO_SOLUTION'
   | 'LED_NOT_UNIQUE'
   | 'LED_TOO_MANY'
-  | 'LED_OVER_CURRENT';
+  | 'LED_OVER_CURRENT'
+  | 'CAPACITOR_JUMP'
+  | 'INDUCTOR_JUMP'
+  | 'TOO_MANY_STEPS'
+  | 'SWITCH_NOT_OPERATED';
 
 export interface Diagnostic {
   code: DiagnosticCode;
@@ -139,6 +147,10 @@ export interface SimulationResult {
  * 内部の電位や電流を表示すると、測定せずに答えが分かってしまうため。
  */
 export const isBlind = (doc: CircuitDocument): boolean => doc.components.some((c) => c.hidden || c.fault);
+
+/** コンデンサかコイルを含み、値が時間とともに変わる回路か。 */
+export const isDynamic = (doc: CircuitDocument): boolean =>
+  doc.components.some((c) => c.enabled && (c.kind === 'capacitor' || c.kind === 'inductor'));
 
 export const METER_KINDS: readonly ComponentKind[] = ['ammeter', 'voltmeter', 'ohmmeter'];
 

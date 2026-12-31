@@ -32,6 +32,12 @@ features(画面) → assessment(判定) → engine(物理計算)
 4. 解とは別に、部品の電流からKCLと電力収支を計算し、合わなければ結果を拒否する。
 5. `dc/simulate.ts` 測定器の読みと、学習者向けの診断を作る。
 
+## 時間変化の計算
+
+`transient/simulateTransient.ts`が、コンデンサとコイルを抵抗と電圧源の直列に置き換え、時刻ごとに直流と同じ方法で解きます。時間刻みは誤差から自動で決め、画面の描画間隔とは無関係です。スイッチの切替え時刻では計算を区切り、直前と直後の2つの値を持ちます。
+
+画面は、計算済みの結果から時刻を選んで表示します。`sampleAt`と`snapshot`が、ある時刻の状態を直流解析と同じ形にするため、回路図、測定記録、判定の処理は直流と共通です。再生の時刻は`features/laboratory/timeStore.ts`が持ち、回路のデータには含めません。
+
 ## 配線の描画
 
 `features/laboratory/geometry.ts`が、部品を避ける直角の経路を探します。描画だけの処理で、電気的な接続に影響しません。配線が80本を超えると、応答を優先して単純なL字にします。導線ごとの電流は`circuit/wireCurrents.ts`が求めます。導線だけの閉路では配分が決まらないため、全導線の抵抗が等しいと仮定した表示専用の値です。
@@ -49,7 +55,9 @@ features(画面) → assessment(判定) → engine(物理計算)
 | MasteryEvidence | 保存しない。解答履歴から毎回求める |
 | Lesson | ミッションの手順に統合 |
 | Fault | `engine/circuit/types.ts`。部品の`fault`に断線または値のずれを持たせ、同じエンジンで解く |
-| Waveform、SimulationConfig、ExperimentReport | 未実装。使う段階で定義する |
+| Waveform | 保存しない。`TransientResult`として毎回求める |
+| SimulationConfig | 回路の`transient.duration`(計算する時間) |
+| ExperimentReport | 未実装。使う段階で定義する |
 
 ## 値を伏せた部品と故障
 
@@ -59,11 +67,11 @@ features(画面) → assessment(判定) → engine(物理計算)
 
 ## 掃引
 
-`assessment/sweep.ts`が`applyOverrides`で部品定数を置き換え、61点を解きます。編集中の回路は変更しません。解けない点は除き、その数を表示します。
+`assessment/sweep.ts`が`applyOverrides`で部品定数を置き換え、61点の定常状態を解きます。編集中の回路は変更しません。解けない点は除き、その数を表示します。
 
 ## 保存データの互換性
 
-現在の書き出し形式は版2です。版2ではLED、`hidden`、`fault`、故障診断の解答を追加しました。版1のデータは内容を変えずに読み込めます。
+現在の書き出し形式は版3です。版2ではLED、`hidden`、`fault`、故障診断の解答を追加しました。版3ではコンデンサ、コイル、計算する時間、スイッチの切替え時刻を追加しました。古い版のスイッチには「切り替えない」を補い(`storage/migrate.ts`)、ほかの値は変えません。端末内のデータベースも同じ関数で移行します。
 
 回路は`schemaVersion`、書き出したJSONは`version`を持ちます。新しい版のデータは読み込まずに理由を示します。形式を変えるときは`storage/backup.ts`の`MIGRATIONS`に変換関数を加えます。読込みは追加と上書きだけで、既存のデータを削除しません。
 

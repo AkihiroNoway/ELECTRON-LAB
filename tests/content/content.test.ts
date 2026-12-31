@@ -116,7 +116,9 @@ describe('例題と設計課題の正しさ', () => {
           if (!q.simulate) continue;
           const value = simulateQuestion(q);
           expect(value, `${m.id} ${q.id}`).not.toBeNull();
-          expect(Math.abs((value! - q.expected) / q.expected), `${m.id} ${s.id} ${q.id}`).toBeLessThan(1e-9);
+          // 時間変化の値には、時間刻みによる誤差がある。上限は計算法の誤差の目安(2e-4)とする。
+          const limit = /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9;
+          expect(Math.abs((value! - q.expected) / q.expected), `${m.id} ${s.id} ${q.id}`).toBeLessThan(limit);
           checked++;
         }
       }

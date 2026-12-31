@@ -1,8 +1,8 @@
-import type { NetElement as AnyElement, Netlist } from '../circuit/netlist';
+import type { StaticElement, StaticNetlist } from '../circuit/netlist';
 import type { Diagnostic } from '../circuit/types';
 import { solveNetlist, type NetElement, type NetSolution } from './solveNetlist';
 
-type Led = Extract<AnyElement, { type: 'D' }>;
+type Led = Extract<StaticElement, { type: 'D' }>;
 
 /** 導通と非導通の組合せを全部調べるため、個数を制限する(2の8乗で256通り)。 */
 export const MAX_LEDS = 8;
@@ -16,8 +16,11 @@ const CURRENT_SLACK = 1e-15;
  * 定電圧降下モデルのLEDを含む回路を解く。
  * 各LEDの導通・非導通を仮定して線形回路として解き、仮定と矛盾しない解だけを採用する。
  * 解がない、または2つ以上ある場合は、値を1つに決めずエラーを返す。
+ *
+ * previousは、時間変化の計算で直前の時刻に導通していたLED。
+ * 同じ状態のまま矛盾がなければ、その解を続ける(ほかの組合せは、状態が変わるときだけ調べる)。
  */
-export function solveWithLeds(netlist: Netlist): NetSolution {
+export function solveWithLeds(netlist: StaticNetlist, previous?: ReadonlySet<string>): NetSolution {
   const leds = netlist.elements.filter((e): e is Led => e.type === 'D');
   const linear = (on: ReadonlySet<string>) =>
     solveNetlist({
@@ -31,8 +34,13 @@ export function solveWithLeds(netlist: Netlist): NetSolution {
       ),
     });
 
+  if (previous && leds.length > 0) {
+    const same = linear(previous);
+    if (same.status === 'ok' && isConsistent(leds, previous, same)) return { ...same, conducting: previous };
+  }
+
   const allOff = linear(new Set());
-  if (leds.length === 0) return allOff;
+  if (leds.length === 0) return { ...allOff, conducting: new Set() };
 
   const fail = (code: Diagnostic['code'], message: string, advice: string): NetSolution => ({
     status: 'error',
@@ -55,7 +63,7 @@ export function solveWithLeds(netlist: Netlist): NetSolution {
     if (solution.status === 'error') continue;
     solvable = true;
     if (!isConsistent(leds, on, solution)) continue;
-    if (found === null) found = solution;
+    if (found === null) found = { ...solution, conducting: on };
     else if (!sameState(found, solution)) {
       return fail(
         'LED_NOT_UNIQUE',

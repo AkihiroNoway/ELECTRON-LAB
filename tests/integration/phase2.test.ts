@@ -12,6 +12,7 @@ import { simulateDc } from '../../src/engine/dc/simulate';
 import { toCsv } from '../../src/features/laboratory/columns';
 import { parseBackup } from '../../src/storage/backup';
 import type { Attempt } from '../../src/storage/types';
+import { BACKUP_VERSION } from '../../src/storage/types';
 
 const near = (actual: number | null | undefined, expected: number) =>
   expect(Math.abs(actual! - expected)).toBeLessThanOrEqual(1e-9 * Math.abs(expected));
@@ -135,7 +136,7 @@ describe('保存データの移行', () => {
   it('版1の書き出しデータを、内容を変えずに読み込める', () => {
     const data = { attempts: [], progress: [], circuits: [{ id: 'c1', name: '旧', doc: missionById('M001')!.steps[0]!.circuit!, updatedAt: 1 }], measurements: [], explanations: [], reviews: [], sessions: [] };
     const r = parseBackup(JSON.stringify({ format: 'electron-lab-backup', version: 1, exportedAt: 1, data }));
-    expect(r.ok && r.backup.version).toBe(2);
+    expect(r.ok && r.backup.version).toBe(BACKUP_VERSION);
     expect(r.ok && r.backup.data.circuits).toEqual(data.circuits);
   });
 

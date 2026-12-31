@@ -12,6 +12,9 @@ export interface Column {
 const CONDITION_KEYS: Record<string, { name: string; unit: Unit }> = {
   voltage: { name: '電圧設定', unit: 'V' },
   current: { name: '電流設定', unit: 'A' },
+  time: { name: '時刻', unit: 's' },
+  capacitance: { name: '静電容量', unit: 'F' },
+  inductance: { name: 'インダクタンス', unit: 'H' },
   resistance: { name: '抵抗値', unit: 'Ω' },
 };
 
@@ -41,6 +44,8 @@ export function buildColumns(rows: MeasurementRow[]): Column[] {
     }
   }
   const list = [...columns.values()];
+  // 時刻は、部品の設定より先に置く。
+  list.sort((a, b) => Number(b.key === 'c:t.time') - Number(a.key === 'c:t.time'));
   return [...list.filter((c) => c.role === 'condition'), ...list.filter((c) => c.role === 'reading')];
 }
 

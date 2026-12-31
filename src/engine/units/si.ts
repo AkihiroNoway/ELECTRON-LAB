@@ -3,7 +3,7 @@
  * 接頭語の付与と丸めは表示の直前だけで行う。
  */
 
-export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | '';
+export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | '';
 
 const PREFIX_FACTORS: Record<string, number> = {
   p: 1e-12,
@@ -34,6 +34,11 @@ const UNIT_ALIASES: Record<string, Unit> = {
   A: 'A',
   W: 'W',
   S: 'S',
+  F: 'F',
+  H: 'H',
+  s: 's',
+  秒: 's',
+  J: 'J',
   Ω: 'Ω',
   ohm: 'Ω',
   Ohm: 'Ω',

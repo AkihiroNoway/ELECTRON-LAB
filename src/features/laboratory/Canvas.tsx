@@ -12,6 +12,7 @@ import {
   type TerminalRef,
 } from '../../engine/circuit/types';
 import { computeWireCurrents } from '../../engine/circuit/wireCurrents';
+import type { TransientResult } from '../../engine/transient/simulateTransient';
 import { formatSI } from '../../engine/units/si';
 import { flowSegments, junctionDots, routeWires, snap, terminalPosition, type FlowSegment, type Point } from './geometry';
 import { useLab } from './store';
@@ -36,7 +37,18 @@ function boundsOf(doc: CircuitDocument) {
   return { x: minX - 90, y: minY - 80, width: maxX - minX + 220, height: maxY - minY + 160 };
 }
 
-export function Canvas({ sim }: { sim: SimulationResult | null }) {
+/** 時間変化の再生中に流れの速さが毎回変わると点が飛んで見えるため、段階に分ける。 */
+const FLOW_LEVELS = 8;
+
+interface CanvasProps {
+  sim: SimulationResult | null;
+  /** 時間変化の計算結果。流れの速さの基準を、計算した時間全体の最大電流にするために使う。 */
+  run?: TransientResult | null;
+  /** スイッチの状態を、表示している時刻に合わせた回路。 */
+  shownDoc?: CircuitDocument;
+}
+
+export function Canvas({ sim, run = null, shownDoc }: CanvasProps) {
   const doc = useLab((s) => s.doc);
   const selection = useLab((s) => s.selection);
   const selectedWire = useLab((s) => s.selectedWire);
@@ -99,10 +111,11 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
     return () => svg.removeEventListener('wheel', onWheel);
   }, []);
 
+  const terminalNode = sim?.terminalNode;
   const netOf = useMemo(() => {
     // 解析が失敗した回路でも配線を描けるよう、接続情報だけを使う。
-    return (key: string) => String(sim?.terminalNode[key] ?? key);
-  }, [sim]);
+    return (key: string) => String(terminalNode?.[key] ?? key);
+  }, [terminalNode]);
   const routes = useMemo(() => routeWires(doc, netOf), [doc, netOf]);
   const dots = useMemo(() => junctionDots(routes, doc, netOf), [routes, doc, netOf]);
   const flows = useMemo<FlowSegment[]>(() => {
@@ -117,7 +130,11 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
     }
     return segments.filter((s) => Math.abs(s.current) > VISIBLE_CURRENT);
   }, [doc, sim, routes, settings.flow, blind]);
-  const strongest = flows.reduce((max, s) => Math.max(max, Math.abs(s.current)), 0);
+  const peak = useMemo(
+    () => (run?.samples ?? []).reduce((max, s) => Object.values(s.elements).reduce((m, e) => Math.max(m, Math.abs(e.i ?? 0)), max), 0),
+    [run],
+  );
+  const strongest = flows.reduce((max, s) => Math.max(max, Math.abs(s.current)), run ? peak : 0);
 
   const wired = useMemo(
     () => new Set(doc.wires.flatMap((w) => [terminalKey(w.from.component, w.from.terminal), terminalKey(w.to.component, w.to.terminal)])),
@@ -314,18 +331,20 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
               key={i}
               segment={s}
               strongest={strongest}
+              stepped={run !== null}
               reverse={settings.flow === 'electron'}
               playing={settings.animationPlaying}
               speed={settings.animationSpeed}
             />
           ))}
 
-          {doc.components.map((c) => (
+          {(shownDoc ?? doc).components.map((c) => (
             <ComponentView
               key={c.id}
               component={c}
               sim={sim}
               blind={blind}
+              switchNote={run ? scheduleNote(doc, c.id) : null}
               selected={selection.includes(c.id)}
               problem={problemIds.has(c.id)}
               onPointerDown={(e) => onComponentDown(e, c.id)}
@@ -382,11 +401,12 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
   );
 }
 
-function FlowLine({ segment, strongest, reverse, playing, speed }: { segment: FlowSegment; strongest: number; reverse: boolean; playing: boolean; speed: number }) {
+function FlowLine({ segment, strongest, stepped, reverse, playing, speed }: { segment: FlowSegment; strongest: number; stepped: boolean; reverse: boolean; playing: boolean; speed: number }) {
   const forward = segment.current > 0 !== reverse;
   const [a, b] = forward ? [segment.from, segment.to] : [segment.to, segment.from];
   // 速さは電流の大きさの模式表示。桁の違いを見分けられるよう、回路内の最大電流に対する比の平方根を使う。
-  const ratio = Math.sqrt(Math.abs(segment.current) / strongest);
+  const exact = Math.sqrt(Math.abs(segment.current) / strongest);
+  const ratio = stepped ? Math.ceil(exact * FLOW_LEVELS) / FLOW_LEVELS : exact;
   return (
     <line
       className={`flow${reverse ? ' electron' : ''}`}
@@ -400,6 +420,12 @@ function FlowLine({ segment, strongest, reverse, playing, speed }: { segment: Fl
       }}
     />
   );
+}
+
+function scheduleNote(doc: CircuitDocument, id: string): string | null {
+  const c = doc.components.find((x) => x.id === id);
+  if (c?.kind !== 'switch' || !c.params.scheduled) return null;
+  return `${formatSI(c.params.switchTime as number, 's')}で${c.params.closed ? '開く' : '閉じる'}`;
 }
 
 function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | null {
@@ -418,6 +444,12 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
       return state ? ((state.i ?? 0) > VISIBLE_CURRENT ? '点灯' : '消灯') : `VF ${formatSI(c.params.forwardVoltage as number, 'V')}`;
     case 'switch':
       return c.params.closed ? '閉' : '開';
+    case 'capacitor':
+      return formatSI(c.params.capacitance as number, 'F');
+    case 'inductor': {
+      const r = c.params.windingResistance as number;
+      return `${formatSI(c.params.inductance as number, 'H')}${r > 0 ? `、巻線${formatSI(r, 'Ω')}` : ''}`;
+    }
     case 'ammeter':
       return state ? formatSI(state.i, 'A') : '--';
     case 'voltmeter':
@@ -434,10 +466,12 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
   }
 }
 
-function ComponentView({ component: c, sim, blind, selected, problem, onPointerDown }: {
+function ComponentView({ component: c, sim, blind, switchNote, selected, problem, onPointerDown }: {
   component: CircuitComponent;
   sim: SimulationResult | null;
   blind: boolean;
+  /** 途中で切り替えるスイッチの、時刻と切替え後の状態。 */
+  switchNote: string | null;
   selected: boolean;
   problem: boolean;
   onPointerDown: (event: React.PointerEvent) => void;
@@ -452,6 +486,7 @@ function ComponentView({ component: c, sim, blind, selected, problem, onPointerD
 
   const value = mainValue(c, sim);
   const extra: string[] = [];
+  if (switchNote) extra.push(switchNote);
   if (state && twoTerminal && !isMeter && !blind) {
     const values: string[] = [];
     if (showVoltage) values.push(formatSI(state.v, 'V'));

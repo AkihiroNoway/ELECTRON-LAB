@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { runSweep, sweepOutputs, sweepTargets, sweepValues, type SweepScale } from '../../assessment/sweep';
 import { Chart } from '../../components/Chart';
 import { validateParam } from '../../engine/circuit/library';
-import { isBlind } from '../../engine/circuit/types';
+import { isBlind, isDynamic } from '../../engine/circuit/types';
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { dateStamp, downloadText } from '../../utils/download';
 import { tableCsv } from './columns';
@@ -119,6 +119,7 @@ export function SweepPanel() {
           </dl>
         )}
         <p className="note">現在の回路の値は変えずに、{POINTS}点を計算します。最大と最小は、計算した点の中の値です。</p>
+        {isDynamic(doc) && <p className="note">コンデンサかコイルがあるため、十分に時間がたった後(定常状態)の値を計算しています。</p>}
         {skipped > 0 && <p className="note">計算できない点が{skipped}個あり、除いています。</p>}
         <button type="button" onClick={save} disabled={usable.length === 0}>CSVで保存</button>
       </div>

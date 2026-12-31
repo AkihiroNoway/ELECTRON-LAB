@@ -1,4 +1,4 @@
-import type { NetElement as AnyElement, Netlist as AnyNetlist } from '../circuit/netlist';
+import type { StaticElement, StaticNetlist } from '../circuit/netlist';
 import type { Diagnostic, ElementState, SolutionQuality } from '../circuit/types';
 import { solveLinear } from '../solver/linear';
 
@@ -7,6 +7,8 @@ export interface NetSolution {
   diagnostics: Diagnostic[];
   nodeVoltages: Array<number | null>;
   elements: Record<string, ElementState>;
+  /** 導通しているLED。 */
+  conducting?: ReadonlySet<string>;
   /** 電流の通り道でつながった節点のまとまり。 */
   islandOf: number[];
   /** まとまりごとの基準に対する電位。接地されていない部分でも値を持つ。 */
@@ -15,8 +17,8 @@ export interface NetSolution {
 }
 
 /** LEDの導通状態を決めた後の、線形な回路。 */
-export type NetElement = Exclude<AnyElement, { type: 'D' }>;
-export type LinearNetlist = Omit<AnyNetlist, 'elements'> & { elements: NetElement[] };
+export type NetElement = Exclude<StaticElement, { type: 'D' }>;
+export type LinearNetlist = Omit<StaticNetlist, 'elements'> & { elements: NetElement[] };
 
 type Branch = Extract<NetElement, { type: 'V' }>;
 

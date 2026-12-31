@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
 const componentKind = z.enum([
-  'resistor', 'vsource', 'isource', 'switch', 'led', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+  'resistor', 'vsource', 'isource', 'switch', 'led', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
 ]);
 
 const fault = z.discriminatedUnion('type', [
@@ -36,6 +36,7 @@ export const circuitDocumentSchema = z.object({
     )
     .max(1000),
   wires: z.array(z.object({ id: z.string().min(1), from: terminalRef, to: terminalRef })).max(3000),
+  transient: z.object({ duration: z.number().positive().max(1e5) }).optional(),
 }).superRefine((doc, ctx) => {
   const ids = new Set(doc.components.map((c) => c.id));
   if (ids.size !== doc.components.length) ctx.addIssue({ code: 'custom', message: '部品IDが重複しています。' });
@@ -56,7 +57,7 @@ export const skillIds = [
 export const skillId = z.enum(skillIds);
 export type SkillId = z.infer<typeof skillId>;
 
-const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', '']);
+const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', '']);
 
 /** 試験条件。部品定数を一時的に置き換えて解析する。 */
 const override = z.object({ component: z.string(), param: z.string(), value: z.union([z.number(), z.boolean()]) });
@@ -69,6 +70,16 @@ const quantity = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('elementVoltage'), component: z.string() }),
   z.object({ kind: z.literal('elementCurrent'), component: z.string() }),
   z.object({ kind: z.literal('elementPower'), component: z.string() }),
+  /** 時刻timeの値。 */
+  z.object({ kind: z.literal('portVoltageAt'), port: z.string(), time: z.number() }),
+  z.object({ kind: z.literal('elementCurrentAt'), component: z.string(), time: z.number() }),
+  /** 測定点の電位が、最初にlevelへ達する時刻。 */
+  z.object({ kind: z.literal('portReaches'), port: z.string(), level: z.number() }),
+  z.object({ kind: z.literal('currentReaches'), component: z.string(), level: z.number() }),
+  /** 計算した時間の中での最大値。 */
+  z.object({ kind: z.literal('portPeak'), port: z.string() }),
+  /** 電流の絶対値の最大値。 */
+  z.object({ kind: z.literal('currentPeak'), component: z.string() }),
   z.object({ kind: z.literal('resistanceBetween'), a: z.string(), b: z.string() }),
 ]);
 export type Quantity = z.infer<typeof quantity>;

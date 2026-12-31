@@ -1,4 +1,5 @@
 import { db as defaultDb, type LabDatabase } from './db';
+import { addSwitchSchedules } from './migrate';
 import { BACKUP_FORMAT, BACKUP_VERSION, backupSchema, type Backup } from './types';
 
 export async function exportBackup(db: LabDatabase = defaultDb): Promise<Backup> {
@@ -26,6 +27,8 @@ export async function exportBackup(db: LabDatabase = defaultDb): Promise<Backup>
 const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
   // 版2は項目の追加だけなので、版1の内容はそのまま使える。
   1: (raw) => ({ ...raw, version: 2 }),
+  // 版3でスイッチに増えた項目を、「切り替えない」として補う。
+  2: (raw) => ({ ...addSwitchSchedules(raw), version: 3 }),
 };
 
 export type ParseBackupResult = { ok: true; backup: Backup } | { ok: false; error: string };

@@ -38,6 +38,18 @@ const seeds: Array<[string, string, string, string, string[]?]> = [
   ['tolerance', '公差', 'Tolerance', '部品の値として許されるずれの範囲。'],
   ['rating', '定格', 'Rating', '部品を安全に使える電圧、電流、電力などの限度。', ['定格電力']],
   ['tradeoff', 'トレードオフ', 'Trade-off', '一方を良くすると、他方が悪くなる関係。'],
+  ['capacitor', 'コンデンサ', 'Capacitor', '向かい合う導体に電荷をため、電場としてエネルギーを蓄える部品。', ['キャパシタ']],
+  ['capacitance', '静電容量', 'Capacitance', '電圧1 Vあたりにたまる電荷の量。単位はF(ファラド)。'],
+  ['inductor', 'コイル', 'Inductor', '電流が作る磁場としてエネルギーを蓄える部品。', ['インダクタ']],
+  ['inductance', 'インダクタンス', 'Inductance', '電流の変化の速さに対して生じる電圧の比。単位はH(ヘンリー)。'],
+  ['self-induction', '自己誘導', 'Self-induction', '電流の変化によって、その変化を妨げる向きの電圧がコイル自身に生じる現象。'],
+  ['time-constant', '時定数', 'Time constant', '指数関数的な変化の速さを表す時間。最終値までの差が約36.8 %に減る時間に等しい。'],
+  ['transient', '過渡応答', 'Transient response', '回路の条件が変わってから、定常状態に落ち着くまでの変化。', ['過渡現象']],
+  ['initial-condition', '初期条件', 'Initial condition', '計算を始める時刻での、コンデンサの電圧とコイルの電流。'],
+  ['damping', '減衰', 'Damping', '振動のエネルギーが抵抗で失われ、振幅が小さくなること。'],
+  ['critical-damping', '臨界制動', 'Critical damping', '振動せずに最も速く落ち着く、振動と過制動の境目の状態。'],
+  ['overshoot', 'オーバーシュート', 'Overshoot', '応答が最終値を超えること、またはその超過量。', ['行き過ぎ量']],
+  ['oscilloscope', 'オシロスコープ', 'Oscilloscope', '電圧などの時間変化を、波形として表示する測定器。'],
   ['dmm', '測定器', 'Measuring instrument', '電圧計、電流計、抵抗計など。DMMはDigital Multimeter(デジタルマルチメーター)の略。'],
 ];
 

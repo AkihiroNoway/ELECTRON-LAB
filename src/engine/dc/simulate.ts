@@ -1,4 +1,4 @@
-import { compileCircuit } from '../circuit/netlist';
+import { compileCircuit, steadyState, type Netlist } from '../circuit/netlist';
 import {
   terminalKey,
   type CircuitDocument,
@@ -7,23 +7,15 @@ import {
   type SimulationResult,
 } from '../circuit/types';
 import { equivalentResistance } from './equivalent';
+import type { NetSolution } from './solveNetlist';
 import { solveWithLeds } from './solveWithLeds';
 
-/** 回路図データの直流定常状態を解析する。ReactやDOMには依存しない。 */
-export function simulateDc(doc: CircuitDocument): SimulationResult {
+/** 解析を始める前に、回路として成り立っているかを調べる。 */
+export function prepare(doc: CircuitDocument): { netlist: Netlist; diagnostics: Diagnostic[]; sourceIds: Set<string> } {
   const { netlist, diagnostics } = compileCircuit(doc);
   const all: Diagnostic[] = [...diagnostics];
-
-  const finish = (partial: Partial<SimulationResult>): SimulationResult => ({
-    status: all.some((d) => d.severity === 'error') ? 'error' : 'ok',
-    diagnostics: all,
-    terminalNode: netlist.terminalNode,
-    nodeVoltages: Array.from({ length: netlist.nodeCount }, () => null),
-    elements: {},
-    ohmReadings: {},
-    quality: null,
-    ...partial,
-  });
+  const kindOf = new Map(doc.components.map((c) => [c.id, c.kind]));
+  const sourceIds = new Set(netlist.elements.map((e) => e.id).filter((id) => ['vsource', 'isource'].includes(kindOf.get(id) ?? '')));
 
   if (netlist.elements.length === 0) {
     if (!all.some((d) => d.severity === 'error')) {
@@ -38,12 +30,7 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
         componentIds: [],
       });
     }
-    return finish({});
-  }
-
-  const kindOf = new Map(doc.components.map((c) => [c.id, c.kind]));
-  const sources = netlist.elements.filter((e) => ['vsource', 'isource'].includes(kindOf.get(e.id) ?? ''));
-  if (sources.length > 0 && netlist.ground === null) {
+  } else if (sourceIds.size > 0 && netlist.ground === null) {
     all.push({
       code: 'MISSING_GROUND',
       severity: 'error',
@@ -53,19 +40,19 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
       componentIds: [],
     });
   }
-  if (all.some((d) => d.severity === 'error')) return finish({});
+  return { netlist, diagnostics: all, sourceIds };
+}
 
-  const solution = solveWithLeds(netlist);
-  all.push(...solution.diagnostics);
-  if (solution.status === 'error') return finish({});
-
+/** 解けた回路について、値の解釈に注意が必要な点を挙げる。 */
+export function describeState(doc: CircuitDocument, netlist: Netlist, solution: NetSolution): Diagnostic[] {
+  const found: Diagnostic[] = [];
   const groundIsland = netlist.ground === null ? null : solution.islandOf[netlist.ground]!;
   if (groundIsland !== null) {
     const floating = netlist.elements.filter(
       (e) => solution.islandOf[e.n1] !== groundIsland && solution.islandOf[e.n2] !== groundIsland,
     );
     if (floating.length > 0) {
-      all.push({
+      found.push({
         code: 'FLOATING_NODES',
         severity: 'warning',
         message: '基準電位とつながっていない部分があります(浮遊節点)。',
@@ -75,13 +62,11 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
       });
     }
   }
-
-  const ohmReadings: Record<string, OhmReading> = {};
   for (const c of doc.components) {
     const state = solution.elements[c.id];
     if (!state) continue;
     if (c.kind === 'voltmeter' && state.v === null) {
-      all.push({
+      found.push({
         code: 'METER_UNDEFINED',
         severity: 'warning',
         message: `${c.label}の2端子は互いにつながっていない回路にあり、電位差が決まりません。`,
@@ -90,7 +75,7 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
       });
     }
     if (c.kind === 'led' && state.i !== null && state.i > (c.params.ratedCurrent as number) * (1 + 1e-9)) {
-      all.push({
+      found.push({
         code: 'LED_OVER_CURRENT',
         severity: 'warning',
         message: `${c.label}の電流が定格電流を超えています。`,
@@ -98,11 +83,41 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
         componentIds: [c.id],
       });
     }
-    if (c.kind === 'ohmmeter') {
+  }
+  return found;
+}
+
+/**
+ * 回路図データの直流定常状態を解析する。ReactやDOMには依存しない。
+ * コンデンサは開放、コイルは巻線抵抗だけの導線として扱う(十分に時間がたった後の状態)。
+ */
+export function simulateDc(doc: CircuitDocument): SimulationResult {
+  const { netlist, diagnostics: all, sourceIds } = prepare(doc);
+
+  const finish = (partial: Partial<SimulationResult>): SimulationResult => ({
+    status: all.some((d) => d.severity === 'error') ? 'error' : 'ok',
+    diagnostics: all,
+    terminalNode: netlist.terminalNode,
+    nodeVoltages: Array.from({ length: netlist.nodeCount }, () => null),
+    elements: {},
+    ohmReadings: {},
+    quality: null,
+    ...partial,
+  });
+  if (all.some((d) => d.severity === 'error')) return finish({});
+
+  const solution = solveWithLeds(steadyState(netlist));
+  all.push(...solution.diagnostics);
+  if (solution.status === 'error') return finish({});
+  all.push(...describeState(doc, netlist, solution));
+
+  const ohmReadings: Record<string, OhmReading> = {};
+  for (const c of doc.components) {
+    if (c.kind === 'ohmmeter' && solution.elements[c.id]) {
       const a = netlist.terminalNode[terminalKey(c.id, 'p')]!;
       const b = netlist.terminalNode[terminalKey(c.id, 'n')]!;
       const measured = new Set([solution.islandOf[a], solution.islandOf[b]]);
-      const powered = sources.filter((e) => measured.has(solution.islandOf[e.n1]) || measured.has(solution.islandOf[e.n2]));
+      const powered = netlist.elements.filter((e) => sourceIds.has(e.id) && (measured.has(solution.islandOf[e.n1]) || measured.has(solution.islandOf[e.n2])));
       if (powered.length > 0) {
         ohmReadings[c.id] = { status: 'invalid', reason: '電源がつながっています' };
         all.push({

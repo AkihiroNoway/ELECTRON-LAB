@@ -6,6 +6,10 @@ export interface ChartSeries {
   points: Array<{ x: number; y: number }>;
   /** trueなら点、falseなら線で描く。 */
   markers: boolean;
+  /** 線種と色の番号。省略すると並び順で決める。 */
+  slot?: number;
+  /** 比較のために残した、薄い線。 */
+  muted?: boolean;
   /** 点の下に描く直線(傾きと切片)。 */
   fit?: { slope: number; intercept: number } | undefined;
 }
@@ -15,7 +19,7 @@ interface Axis {
   unit: string;
 }
 
-const WIDTH = 560;
+const DEFAULT_WIDTH = 560;
 const MARGIN = { top: 14, right: 18, bottom: 40, left: 66 };
 
 /** 1、2、5の倍数で目盛りを決める。 */
@@ -58,36 +62,48 @@ function Marker({ shape, x, y, className }: { shape: (typeof MARKERS)[number]; x
 }
 
 /** 軸名・単位・凡例を必ず表示するXYグラフ。系列は色に加えて記号と線種でも区別する。 */
-export function Chart({ title, x, y, series, height = 230, logX = false }: {
+export function Chart({ title, x, y, series, height = 230, width = DEFAULT_WIDTH, logX = false, xRange, cursor = null, mark = null, onPick }: {
   title: string;
   x: Axis;
   y: Axis;
   series: ChartSeries[];
   height?: number;
+  /** 図の座標での幅。狭い場所に並べるときは小さくして、文字の大きさを保つ。 */
+  width?: number;
   /** 横軸を対数目盛りにする。値はすべて正であること。 */
   logX?: boolean;
+  /** 横軸の範囲。省略すると、0と全部の点を含む範囲にする。 */
+  xRange?: [number, number];
+  /** 現在の位置を示す縦線。 */
+  cursor?: number | null;
+  /** 基準Aの位置を示す縦線。 */
+  mark?: number | null;
+  /** 図を押した位置の、横軸の値を受け取る。 */
+  onPick?: (x: number) => void;
 }) {
   const [hover, setHover] = useState<{ series: number; point: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const clipId = useId();
   const all = series.flatMap((s) => s.points);
   const [xMin, xMax] = useMemo((): [number, number] => {
+    if (xRange) return xRange;
     const xs = all.map((p) => p.x);
     return logX ? [Math.min(...xs), Math.max(...xs)] : range(xs);
-  }, [all, logX]);
+  }, [all, logX, xRange]);
   const [yMin, yMax] = useMemo(() => range(all.map((p) => p.y)), [all]);
-  const plotW = WIDTH - MARGIN.left - MARGIN.right;
+  const plotW = width - MARGIN.left - MARGIN.right;
   const plotH = height - MARGIN.top - MARGIN.bottom;
   const px = (v: number) =>
     MARGIN.left + (logX ? Math.log(v / xMin) / Math.log(xMax / xMin) : (v - xMin) / (xMax - xMin)) * plotW;
   const py = (v: number) => MARGIN.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
   const tick = (v: number, unit: string) => formatSI(v, unit as Unit, 3);
   const slot = (i: number) => (i < 3 ? i + 1 : 0);
+  const lineClass = (s: ChartSeries, i: number) => `line s${slot(s.slot ?? i)} d${(s.slot ?? i) % 3}${s.muted ? ' muted' : ''}`;
 
   const onMove = (event: React.PointerEvent) => {
     const box = svgRef.current?.getBoundingClientRect();
     if (!box || box.width === 0) return;
-    const mx = ((event.clientX - box.left) / box.width) * WIDTH;
+    const mx = ((event.clientX - box.left) / box.width) * width;
     const my = ((event.clientY - box.top) / box.height) * height;
     let best: { series: number; point: number; d: number } | null = null;
     series.forEach((s, i) =>
@@ -97,6 +113,13 @@ export function Chart({ title, x, y, series, height = 230, logX = false }: {
       }),
     );
     setHover(best);
+  };
+
+  const pick = (event: React.PointerEvent) => {
+    const box = svgRef.current?.getBoundingClientRect();
+    if (!onPick || logX || !box || box.width === 0) return;
+    const ratio = (((event.clientX - box.left) / box.width) * width - MARGIN.left) / plotW;
+    onPick(xMin + Math.min(1, Math.max(0, ratio)) * (xMax - xMin));
   };
 
   const active = hover ? series[hover.series]?.points[hover.point] : undefined;
@@ -109,7 +132,7 @@ export function Chart({ title, x, y, series, height = 230, logX = false }: {
           {series.map((s, i) => (
             <li key={s.label}>
               <svg width="22" height="12" aria-hidden="true">
-                {(!s.markers || s.fit) && <line x1="0" x2="22" y1="6" y2="6" className={`line s${slot(i)} d${i % 3}`} />}
+                {(!s.markers || s.fit) && <line x1="0" x2="22" y1="6" y2="6" className={lineClass(s, i)} />}
                 {s.markers && <Marker shape={MARKERS[i % 3]!} x={11} y={6} className={`mark s${slot(i)}`} />}
               </svg>
               {s.label}
@@ -119,16 +142,21 @@ export function Chart({ title, x, y, series, height = 230, logX = false }: {
       )}
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${WIDTH} ${height}`}
+        viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={`${title}。横軸は${x.label}[${x.unit}]、縦軸は${y.label}[${y.unit}]。`}
-        onPointerMove={onMove}
+        className={onPick ? 'pickable' : undefined}
+        onPointerMove={(e) => {
+          onMove(e);
+          if (e.buttons === 1) pick(e);
+        }}
+        onPointerDown={pick}
         onPointerLeave={() => setHover(null)}
       >
         <clipPath id={clipId}>
           <rect x={MARGIN.left} y={MARGIN.top - 6} width={plotW + 6} height={plotH + 12} />
         </clipPath>
-        {(logX ? logTicks(xMin, xMax) : niceTicks(xMin, xMax)).map((v) => (
+        {(logX ? logTicks(xMin, xMax) : niceTicks(xMin, xMax, width < 400 ? 3 : 5)).map((v) => (
           <g key={`x${v}`}>
             <line className="grid" x1={px(v)} x2={px(v)} y1={MARGIN.top} y2={MARGIN.top + plotH} />
             <text className="tick" x={px(v)} y={MARGIN.top + plotH + 15} textAnchor="middle">{tick(v, x.unit)}</text>
@@ -162,15 +190,21 @@ export function Chart({ title, x, y, series, height = 230, logX = false }: {
                 ? s.points.map((p, k) => <Marker key={k} shape={MARKERS[i % 3]!} x={px(p.x)} y={py(p.y)} className={`mark s${slot(i)}`} />)
                 : (
                   <polyline
-                    className={`line s${slot(i)} d${i % 3}`}
+                    className={lineClass(s, i)}
                     points={s.points.map((p) => `${px(p.x)},${py(p.y)}`).join(' ')}
                   />
                 )}
             </g>
           ))}
         </g>
+        {[{ x: mark, name: 'A' }, { x: cursor, name: '' }].map(({ x: at, name }) => at !== null && (
+          <g key={name} className={name ? 'mark-line' : 'cursor-line'}>
+            <line x1={px(at)} x2={px(at)} y1={MARGIN.top} y2={MARGIN.top + plotH} />
+            {name && <text x={px(at) + 4} y={MARGIN.top + 10}>{name}</text>}
+          </g>
+        ))}
         {active && (
-          <g className="tooltip" transform={`translate(${Math.min(px(active.x) + 10, WIDTH - 160)} ${Math.max(py(active.y) - 44, 2)})`}>
+          <g className="tooltip" transform={`translate(${Math.min(px(active.x) + 10, width - 160)} ${Math.max(py(active.y) - 44, 2)})`}>
             <rect width="150" height="38" />
             <text x="8" y="16">{x.label}: {formatSI(active.x, x.unit as Unit)}</text>
             <text x="8" y="31">{y.label}: {formatSI(active.y, y.unit as Unit)}</text>

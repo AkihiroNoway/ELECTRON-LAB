@@ -3,22 +3,28 @@ import { createRow, type MeasurementRow } from '../../assessment/evaluate';
 import { Chart, type ChartSeries } from '../../components/Chart';
 import { Formula } from '../../components/Math';
 import { newId } from '../../engine/circuit/build';
-import type { SimulationResult } from '../../engine/circuit/types';
+import { isDynamic, type SimulationResult } from '../../engine/circuit/types';
+import type { TransientResult } from '../../engine/transient/simulateTransient';
 import { formatSI, type Unit } from '../../engine/units/si';
 import { db } from '../../storage/db';
 import { dateStamp, downloadText } from '../../utils/download';
 import { buildColumns, linearFit, toCsv, type Column } from './columns';
 import { ComparePanel } from './ComparePanel';
+import { ScopePanel } from './ScopePanel';
 import { useLab } from './store';
 import { SweepPanel } from './SweepPanel';
 
-type Tab = 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
+type Tab = 'scope' | 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
 
-export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationResult | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
-  const [tab, setTab] = useState<Tab>('records');
+export function BottomPanel({ conceal, sim, run, time, rows, context, stepId }: { conceal: boolean; sim: SimulationResult | null; run: TransientResult | null; time: number | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
+  const dynamic = useLab((s) => isDynamic(s.doc));
+  const [chosen, setTab] = useState<Tab | null>(null);
+  // 波形の欄は、時間変化のある回路だけに出す。
+  const tab: Tab = chosen === null || (chosen === 'scope' && !dynamic) ? (dynamic ? 'scope' : 'records') : chosen;
   const problems = sim?.diagnostics ?? [];
   const columns = useMemo(() => buildColumns(rows), [rows]);
   const tabs: Array<[Tab, string]> = [
+    ...(dynamic ? [['scope', '波形'] as [Tab, string]] : []),
     ['records', `測定記録(${rows.length})`],
     ['graph', 'グラフ'],
     ['compare', '記録の比較'],
@@ -29,7 +35,7 @@ export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationRes
 
   const record = async () => {
     if (sim?.status !== 'ok') return;
-    await db.measurements.put(createRow(newId('m'), Date.now(), context, stepId, useLab.getState().doc, sim));
+    await db.measurements.put(createRow(newId('m'), Date.now(), context, stepId, useLab.getState().doc, sim, time));
   };
 
   return (
@@ -42,12 +48,13 @@ export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationRes
         <button type="button" className="primary" onClick={record} disabled={sim?.status !== 'ok'}>現在の値を記録</button>
       </div>
       <div className="tab-body" role="tabpanel">
+        {tab === 'scope' && (conceal ? <p className="empty">予測を記録すると、波形と時間の操作を使えます。</p> : <ScopePanel run={run} />)}
         {tab === 'records' && <Records rows={rows} columns={columns} />}
         {tab === 'graph' && <Graph rows={rows} columns={columns} />}
         {tab === 'compare' && <ComparePanel rows={rows} columns={columns} />}
         {tab === 'sweep' && <SweepPanel />}
         {tab === 'diagnostics' && <Diagnostics sim={sim} />}
-        {tab === 'basis' && <Basis sim={sim} />}
+        {tab === 'basis' && <Basis sim={sim} run={run} />}
       </div>
     </div>
   );
@@ -178,19 +185,25 @@ function Diagnostics({ sim }: { sim: SimulationResult | null }) {
   );
 }
 
-function Basis({ sim }: { sim: SimulationResult | null }) {
+function Basis({ sim, run }: { sim: SimulationResult | null; run: TransientResult | null }) {
   const q = sim?.quality;
   return (
     <div className="basis">
       <dl className="about">
-        <dt>分類</dt><dd>理想化された物理モデルの数値解析(直流定常状態)</dd>
+        <dt>分類</dt><dd>理想化された物理モデルの数値解析({run ? '時間変化' : '直流定常状態'})</dd>
         <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。LEDがある場合は、導通と非導通を仮定して解き、仮定と矛盾しない解だけを採用する。</dd>
+        {run && (
+          <>
+            <dt>時間変化の計算</dt>
+            <dd>コンデンサとコイルを、短い時間ごとに抵抗と電圧源へ置き換えて解く(L安定な2次精度のSDIRK法)。刻みは、1歩の誤差の目安が最大値の0.02 %以下になるように自動で変える。{run.samples.length > 0 && `今回の計算は${run.samples.length}点。`}</dd>
+          </>
+        )}
         <dt>使用する方程式</dt>
         <dd>
           <Formula latex={'\\begin{bmatrix} G & B \\\\ C & D \\end{bmatrix}\\begin{bmatrix} v \\\\ i \\end{bmatrix} = \\begin{bmatrix} I_s \\\\ E \\end{bmatrix}'} block />
         </dd>
         <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。LEDは、導通中の電圧が「順方向電圧 + 導通時の抵抗×電流」になる定電圧降下モデル。</dd>
-        <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、スイッチを切り替えた瞬間の変化。</dd>
+        <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、スイッチの切替えにかかる時間、コンデンサの漏れ電流、コイルの磁気飽和。</dd>
         <dt>数値誤差</dt>
         <dd>
           {q

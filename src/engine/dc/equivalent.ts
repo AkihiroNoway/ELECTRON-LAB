@@ -1,4 +1,4 @@
-import type { Netlist } from '../circuit/netlist';
+import { steadyState, type Netlist } from '../circuit/netlist';
 import { solveNetlist, type NetElement } from './solveNetlist';
 
 export type EquivalentResistance = { status: 'value'; ohms: number } | { status: 'open' } | { status: 'invalid'; reason: string };
@@ -6,9 +6,11 @@ export type EquivalentResistance = { status: 'value'; ohms: number } | { status:
 /**
  * 独立電源を0にしたときの、2節点間の等価抵抗を求める。
  * 電圧源は短絡(内部抵抗だけを残す)、電流源は開放し、1 Aの試験電流を流したときの電圧から求める。
+ * コンデンサは開放、コイルは巻線抵抗とみなす(直流で十分に時間がたった後の値)。
  * LEDは電圧と電流が比例しないため、つながっている場合は1つの抵抗値で表せない。
  */
-export function equivalentResistance(netlist: Netlist, a: number, b: number): EquivalentResistance {
+export function equivalentResistance(source: Netlist, a: number, b: number): EquivalentResistance {
+  const netlist = steadyState(source);
   // 抵抗0の枝は節点をまとめて消去する。並列になっていても等価抵抗は一意に決まるため。
   const merged = Array.from({ length: netlist.nodeCount }, (_, i) => i);
   const find = (i: number): number => (merged[i] === i ? i : (merged[i] = find(merged[i]!)));

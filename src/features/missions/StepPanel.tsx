@@ -240,10 +240,13 @@ function Design({ mission, step, progress }: PanelProps<StepOf<'design'>>) {
   const judge = async () => {
     const value = evaluateDesign(step, doc);
     setResult({ doc, value });
-    const resistors = doc.components.filter((c) => c.kind === 'resistor' && c.enabled);
+    const valuesOf = (kind: 'resistor' | 'capacitor') => doc.components.filter((c) => c.kind === kind && c.enabled);
+    const resistors = valuesOf('resistor');
+    const capacitors = valuesOf('capacitor');
     await recordAttempt({
       missionId: mission.id, stepId: step.id, itemId: 'design', type: 'design',
-      input: `抵抗${resistors.length}本: ${resistors.map((c) => formatSI(c.params.resistance as number, 'Ω')).join('、')}`,
+      input: `抵抗${resistors.length}本: ${resistors.map((c) => formatSI(c.params.resistance as number, 'Ω')).join('、')}${
+        capacitors.length > 0 ? `。コンデンサ${capacitors.length}個: ${capacitors.map((c) => formatSI(c.params.capacitance as number, 'F')).join('、')}` : ''}`,
       correct: value.passed, hintLevel, confidence: null, errorType: null, misconception: null, skills: step.skills,
     });
     if (value.passed) await markDone(mission, step.id);

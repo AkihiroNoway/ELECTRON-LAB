@@ -55,6 +55,24 @@ const seeds: Seed[] = [
     goal: 'エネルギーの蓄積による時間変化を、時定数と微分方程式で予測できるようにする。',
     topics: '静電容量、電荷の蓄積、誘電体、インダクタンス、自己誘導、電気エネルギー、磁気エネルギー、RC回路、RL回路、RLC回路、時定数、初期条件、過渡応答、定常状態、減衰振動、臨界制動、過制動',
     experiments: 'コンデンサの充電と放電、抵抗値と充電時間の関係、コイル電流の時間変化、スイッチ開閉による過渡応答、指定された遅延時間の回路設計、RLC回路の振動を抑制する、エネルギーが蓄積・移動・散逸する様子を観察する',
+    implemented: [
+      { topic: '静電容量', missions: ['M009'] },
+      { topic: '電荷の蓄積', missions: ['M009'] },
+      { topic: '電気エネルギー', missions: ['M009'] },
+      { topic: 'RC回路', missions: ['M009', 'M010'] },
+      { topic: '時定数', missions: ['M009', 'M010', 'M012'] },
+      { topic: '初期条件', missions: ['M010', 'M012'] },
+      { topic: '過渡応答', missions: ['M009', 'M010', 'M012'] },
+      { topic: '定常状態', missions: ['M009', 'M012'] },
+      { topic: 'インダクタンス', missions: ['M012'] },
+      { topic: '自己誘導', missions: ['M012'] },
+      { topic: '磁気エネルギー', missions: ['M012'] },
+      { topic: 'RL回路', missions: ['M012'] },
+      { topic: 'RLC回路', missions: ['M012'] },
+      { topic: '減衰振動', missions: ['M012'] },
+      { topic: '臨界制動', missions: ['M012'] },
+      { topic: '過制動', missions: ['M012'] },
+    ],
   },
   {
     id: 'W04', title: '交流回路', phase: 4, prerequisites: ['W00', 'W03'],
@@ -164,6 +182,4 @@ export const WORLDS: World[] = seeds.map((s) => ({
 
 /** 仕様で定義済みだが、まだ操作できないミッション。 */
 export const PLANNED_MISSIONS: ReadonlyArray<{ id: string; title: string; world: string; phase: number }> = [
-  { id: 'M009', title: 'コンデンサの充電時間を予測せよ', world: 'W03', phase: 3 },
-  { id: 'M010', title: '指定時間で閾値に到達せよ', world: 'W03', phase: 3 },
 ];

@@ -26,10 +26,10 @@ export interface SweepOutput {
 /** 課題で固定された定数は、条件を変えないように除く。 */
 export function sweepTargets(doc: CircuitDocument): SweepTarget[] {
   return doc.components.flatMap((c) =>
-    !c.enabled || c.hidden
+    !c.enabled || c.hidden || c.kind === 'switch'
       ? []
       : COMPONENT_LIBRARY[c.kind].params.flatMap((spec) =>
-          spec.type === 'number' && !c.lockedParams?.includes(spec.key)
+          spec.type === 'number' && !spec.key.startsWith('initial') && !c.lockedParams?.includes(spec.key)
             // 理想測定器の内部抵抗は計算に使われないため、変えても結果が変わらない。
             && !(METER_KINDS.includes(c.kind) && c.params.ideal === true)
             ? [{ key: `${c.id}.${spec.key}`, component: c.id, param: spec.key, label: `${c.label} ${spec.label}`, unit: spec.unit, spec }]
@@ -56,6 +56,8 @@ export function sweepOutputs(doc: CircuitDocument): SweepOutput[] {
         return [make('elementVoltage', '端子電圧', 'V'), make('sourceCurrent', '供給電流', 'A'), make('sourcePower', '供給電力', 'W')];
       case 'resistor':
       case 'led':
+      case 'capacitor':
+      case 'inductor':
         return [make('elementVoltage', '電圧', 'V'), make('elementCurrent', '電流', 'A'), make('elementPower', '電力', 'W')];
       default:
         return [];

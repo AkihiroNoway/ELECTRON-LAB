@@ -176,15 +176,79 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     terminals: TWO_TERMINALS('a', 'b', '端子1', '端子2'),
     defaultRotation: 0,
     params: [
-      { type: 'boolean', key: 'closed', label: '状態', default: true, onLabel: '閉(導通)', offLabel: '開(遮断)' },
+      { type: 'boolean', key: 'closed', label: '状態(時刻0)', default: true, onLabel: '閉(導通)', offLabel: '開(遮断)' },
+      {
+        type: 'boolean', key: 'scheduled', label: '途中での切替え', default: false,
+        onLabel: '指定した時刻に1回切り替える', offLabel: '切り替えない',
+      },
+      {
+        type: 'number', key: 'switchTime', label: '切替えの時刻', unit: 's', default: 0.01, min: 1e-12, max: 1e5,
+        slider: { min: 1e-3, max: 10, scale: 'log' },
+      },
     ],
     principle: '接点を機械的に開閉し、電流の経路をつなぐ、または断つ。',
     mathModel: '\\text{閉: } v = 0,\\qquad \\text{開: } i = 0',
     purpose: '回路の動作と停止、条件の切替。',
-    validRange: '直流定常状態。切替の瞬間は扱わない。',
+    validRange: '直流定常状態と、時間変化の計算。切替えは瞬時に終わるとみなす。',
     simplification: '接触抵抗、チャタリング、アークを無視する。',
     misconception: '開いたスイッチの両端にも電圧は現れる。電圧があっても経路がなければ電流は流れない。',
     relatedWorlds: ['W02', 'W15'],
+  },
+  capacitor: {
+    kind: 'capacitor',
+    nameJa: 'コンデンサ',
+    nameEn: 'Capacitor',
+    prefix: 'C',
+    category: '基本部品',
+    terminals: TWO_TERMINALS('a', 'b', '端子1', '端子2'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number', key: 'capacitance', label: '静電容量', unit: 'F', default: 1e-5, min: 1e-12, max: 10,
+        slider: { min: 1e-9, max: 1e-3, scale: 'log' },
+      },
+      {
+        type: 'number', key: 'initialVoltage', label: '時刻0の電圧', unit: 'V', default: 0, min: -1000, max: 1000,
+        slider: { min: 0, max: 20, scale: 'linear', step: 0.5 },
+      },
+    ],
+    principle: '向かい合う導体に正負の電荷をため、その間の電場にエネルギーを蓄える。電圧は、たまった電荷に比例する。',
+    mathModel: 'q = C\\,v,\\qquad i = C\\frac{dv}{dt},\\qquad W = \\tfrac{1}{2}C\\,v^2',
+    purpose: '時間の遅れを作る、電圧の変動を抑える、直流を遮って変化だけを通す。',
+    validRange: '1 pF～10 F。電圧が耐圧以下で、静電容量が電圧によらない範囲。',
+    simplification: '等価直列抵抗、漏れ電流、耐圧、極性、電圧や温度による容量変化、公差を無視する。',
+    misconception: '電流は端子の間の絶縁体を通り抜けるのではない。一方の極板に入った分と同じ電荷が、他方から出ていく。電圧が変わっている間だけ電流が流れる。',
+    relatedWorlds: ['W03', 'W04'],
+  },
+  inductor: {
+    kind: 'inductor',
+    nameJa: 'コイル',
+    nameEn: 'Inductor',
+    prefix: 'L',
+    category: '基本部品',
+    terminals: TWO_TERMINALS('a', 'b', '端子1', '端子2'),
+    defaultRotation: 0,
+    params: [
+      {
+        type: 'number', key: 'inductance', label: 'インダクタンス', unit: 'H', default: 0.01, min: 1e-9, max: 1000,
+        slider: { min: 1e-6, max: 10, scale: 'log' },
+      },
+      {
+        type: 'number', key: 'windingResistance', label: '巻線抵抗', unit: 'Ω', default: 0, min: 0, max: 1e6,
+        slider: { min: 0, max: 100, scale: 'linear', step: 1 },
+      },
+      {
+        type: 'number', key: 'initialCurrent', label: '時刻0の電流', unit: 'A', default: 0, min: -100, max: 100,
+        slider: { min: 0, max: 0.1, scale: 'linear', step: 0.001 },
+      },
+    ],
+    principle: '電流が作る磁場にエネルギーを蓄える。電流が変わると、その変化を妨げる向きに電圧が生じる(自己誘導)。',
+    mathModel: 'v = L\\frac{di}{dt} + r\\,i,\\qquad W = \\tfrac{1}{2}L\\,i^2',
+    purpose: '電流の急な変化を抑える、磁場でリレーやモーターを動かす、電源回路でエネルギーを受け渡す。',
+    validRange: '1 nH～1000 H。鉄心が磁気飽和せず、インダクタンスが電流によらない範囲。',
+    simplification: '磁気飽和、鉄損、線間の容量、定格電流、近くのコイルとの結合を無視する。',
+    misconception: 'コイルは電流そのものを妨げるのではなく、電流の変化を妨げる。電流が一定なら、巻線抵抗の分しか電圧は生じない。',
+    relatedWorlds: ['W03', 'W04', 'W09'],
   },
   led: {
     kind: 'led',
@@ -346,7 +410,7 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
 
 /** 将来の実装候補。操作可能な部品とは別に「未実装」と表示する。 */
 export const PLANNED_COMPONENTS: ReadonlyArray<{ category: string; names: string[]; phase: number }> = [
-  { category: '受動素子', names: ['可変抵抗', 'コンデンサ', 'コイル'], phase: 3 },
+  { category: '受動素子', names: ['可変抵抗'], phase: 4 },
   { category: '信号源', names: ['交流電圧源', 'パルス電圧源'], phase: 4 },
   { category: '半導体', names: ['ダイオード', 'トランジスタ', 'MOSFET'], phase: 6 },
   { category: 'アナログ・デジタル', names: ['オペアンプ', '論理ゲート', 'フリップフロップ'], phase: 7 },
