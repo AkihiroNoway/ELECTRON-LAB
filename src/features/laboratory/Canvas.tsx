@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSettings } from '../../app/settings';
 import { COMPONENT_LIBRARY } from '../../engine/circuit/library';
 import {
+  isBlind,
+  METER_KINDS,
   terminalKey,
   type CircuitComponent,
   type CircuitDocument,
@@ -43,6 +45,7 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
   const loadCount = useLab((s) => s.loadCount);
   const lab = useLab.getState;
   const settings = useSettings();
+  const blind = isBlind(doc);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
@@ -103,7 +106,7 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
   const routes = useMemo(() => routeWires(doc, netOf), [doc, netOf]);
   const dots = useMemo(() => junctionDots(routes, doc, netOf), [routes, doc, netOf]);
   const flows = useMemo<FlowSegment[]>(() => {
-    if (!sim || sim.status !== 'ok' || settings.flow === 'none') return [];
+    if (!sim || sim.status !== 'ok' || blind || settings.flow === 'none') return [];
     const segments = flowSegments(routes, computeWireCurrents(doc, sim));
     for (const c of doc.components) {
       const terminals = COMPONENT_LIBRARY[c.kind].terminals;
@@ -113,7 +116,7 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
       }
     }
     return segments.filter((s) => Math.abs(s.current) > VISIBLE_CURRENT);
-  }, [doc, sim, routes, settings.flow]);
+  }, [doc, sim, routes, settings.flow, blind]);
   const strongest = flows.reduce((max, s) => Math.max(max, Math.abs(s.current)), 0);
 
   const wired = useMemo(
@@ -322,13 +325,14 @@ export function Canvas({ sim }: { sim: SimulationResult | null }) {
               key={c.id}
               component={c}
               sim={sim}
+              blind={blind}
               selected={selection.includes(c.id)}
               problem={problemIds.has(c.id)}
               onPointerDown={(e) => onComponentDown(e, c.id)}
             />
           ))}
 
-          {settings.showPotential && sim?.status === 'ok' && <Potentials doc={doc} sim={sim} />}
+          {settings.showPotential && !blind && sim?.status === 'ok' && <Potentials doc={doc} sim={sim} />}
 
           {doc.components.flatMap((c) =>
             COMPONENT_LIBRARY[c.kind].terminals.map((t) => {
@@ -400,6 +404,7 @@ function FlowLine({ segment, strongest, reverse, playing, speed }: { segment: Fl
 
 function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | null {
   const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
+  if (c.hidden) return '値は不明';
   switch (c.kind) {
     case 'resistor':
       return formatSI(c.params.resistance as number, 'Ω');
@@ -409,6 +414,8 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
     }
     case 'isource':
       return formatSI(c.params.current as number, 'A');
+    case 'led':
+      return state ? ((state.i ?? 0) > VISIBLE_CURRENT ? '点灯' : '消灯') : `VF ${formatSI(c.params.forwardVoltage as number, 'V')}`;
     case 'switch':
       return c.params.closed ? '閉' : '開';
     case 'ammeter':
@@ -427,9 +434,10 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
   }
 }
 
-function ComponentView({ component: c, sim, selected, problem, onPointerDown }: {
+function ComponentView({ component: c, sim, blind, selected, problem, onPointerDown }: {
   component: CircuitComponent;
   sim: SimulationResult | null;
+  blind: boolean;
   selected: boolean;
   problem: boolean;
   onPointerDown: (event: React.PointerEvent) => void;
@@ -437,14 +445,14 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
   const showVoltage = useSettings((s) => s.showVoltage);
   const showCurrent = useSettings((s) => s.showCurrent);
   const showPower = useSettings((s) => s.showPower);
-  const isMeter = c.kind === 'ammeter' || c.kind === 'voltmeter' || c.kind === 'ohmmeter';
+  const isMeter = METER_KINDS.includes(c.kind);
   const twoTerminal = COMPONENT_LIBRARY[c.kind].terminals.length === 2;
   const vertical = c.rotation === 90 || c.rotation === 270;
   const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
 
   const value = mainValue(c, sim);
   const extra: string[] = [];
-  if (state && twoTerminal && !isMeter) {
+  if (state && twoTerminal && !isMeter && !blind) {
     const values: string[] = [];
     if (showVoltage) values.push(formatSI(state.v, 'V'));
     if (showCurrent) values.push(formatSI(state.i, 'A'));
@@ -499,7 +507,7 @@ function ComponentView({ component: c, sim, selected, problem, onPointerDown }: 
 
 /** 節点ごとに1か所だけ電位を表示する。 */
 function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult }) {
-  const chosen = new Map<number, Point & { toRight: boolean }>();
+  const chosen = new Map<number, Point & { toRight: boolean; margin: number }>();
   for (const c of doc.components) {
     if (c.kind === 'junction') continue;
     for (const t of COMPONENT_LIBRARY[c.kind].terminals) {
@@ -510,7 +518,7 @@ function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult 
       // 上、次に左にある端子を優先し、表示位置を安定させる。
       if (!best || p.y < best.y || (p.y === best.y && p.x < best.x)) {
         // 部品と重ならないよう、横向きの部品の右端では右側に表示する。
-        chosen.set(node, { ...p, toRight: p.x > c.x });
+        chosen.set(node, { ...p, toRight: p.x > c.x, margin: c.kind === 'port' ? 20 : 4 });
       }
     }
   }
@@ -527,7 +535,7 @@ function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult 
         const text = formatSI(sim.nodeVoltages[node], 'V');
         const width = text.length * 7 + 10;
         return (
-          <g key={node} transform={`translate(${p.toRight ? p.x + 4 : p.x - width - 4} ${p.y - 22})`}>
+          <g key={node} transform={`translate(${p.toRight ? p.x + p.margin : p.x - width - p.margin} ${p.y - 22})`}>
             <rect width={width} height={16} />
             <text x={width / 2} y={12} textAnchor="middle">{text}</text>
           </g>

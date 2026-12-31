@@ -1,11 +1,12 @@
 import type { Netlist } from '../circuit/netlist';
-import { solveNetlist } from './solveNetlist';
+import { solveNetlist, type NetElement } from './solveNetlist';
 
-export type EquivalentResistance = { status: 'value'; ohms: number } | { status: 'open' };
+export type EquivalentResistance = { status: 'value'; ohms: number } | { status: 'open' } | { status: 'invalid'; reason: string };
 
 /**
  * 独立電源を0にしたときの、2節点間の等価抵抗を求める。
  * 電圧源は短絡(内部抵抗だけを残す)、電流源は開放し、1 Aの試験電流を流したときの電圧から求める。
+ * LEDは電圧と電流が比例しないため、つながっている場合は1つの抵抗値で表せない。
  */
 export function equivalentResistance(netlist: Netlist, a: number, b: number): EquivalentResistance {
   // 抵抗0の枝は節点をまとめて消去する。並列になっていても等価抵抗は一意に決まるため。
@@ -15,7 +16,20 @@ export function equivalentResistance(netlist: Netlist, a: number, b: number): Eq
     if (e.type === 'V' && e.rs === 0) merged[find(e.n2)] = find(e.n1);
   }
 
-  const elements: Netlist['elements'] = [];
+  // 測定する2点から電流が届く範囲にLEDがあるかを調べる。
+  const reachable = new Set([find(a), find(b)]);
+  for (let size = 0; size !== reachable.size; ) {
+    size = reachable.size;
+    for (const e of netlist.elements) {
+      const [n1, n2] = [find(e.n1), find(e.n2)];
+      if (e.type === 'D' && n1 !== n2 && (reachable.has(n1) || reachable.has(n2))) {
+        return { status: 'invalid', reason: 'LEDがつながっています' };
+      }
+      if ((e.type === 'G' || e.type === 'V') && (reachable.has(n1) || reachable.has(n2))) reachable.add(n1).add(n2);
+    }
+  }
+
+  const elements: NetElement[] = [];
   for (const e of netlist.elements) {
     const n1 = find(e.n1);
     const n2 = find(e.n2);

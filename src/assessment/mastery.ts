@@ -36,7 +36,7 @@ export interface SkillMastery {
   evidence: Attempt[];
 }
 
-const GRADED: ReadonlySet<Attempt['type']> = new Set(['design', 'numeric', 'choice', 'review']);
+const GRADED: ReadonlySet<Attempt['type']> = new Set(['design', 'numeric', 'choice', 'diagnose', 'review']);
 
 export function computeMastery(attempts: Attempt[]): SkillMastery[] {
   const latest = new Map<string, Attempt>();
@@ -70,7 +70,7 @@ export const RANKS = [
   { name: 'Trainee', requirement: '開始時のランク' },
   { name: 'Laboratory Assistant', requirement: 'ミッションを1つ完了し、数値の予測または計算に1回以上自力で正解する' },
   { name: 'Junior Engineer', requirement: 'ミッション001～004をすべて完了し、設計課題を2つ以上ヒントなしで達成する' },
-  { name: 'Circuit Designer', requirement: '回路解析と故障診断の評価課題が必要(Phase 2で実装予定)' },
+  { name: 'Circuit Designer', requirement: 'Junior Engineerの条件に加えて、ミッション005～008をすべて完了し、故障診断を2件以上ヒントなしで達成する' },
   { name: 'Electronics Engineer', requirement: '未実装の分野の評価が必要' },
   { name: 'Systems Engineer', requirement: '未実装の分野の評価が必要' },
   { name: 'Senior Engineer', requirement: '未実装の分野の評価が必要' },
@@ -85,8 +85,10 @@ export function computeRank(attempts: Attempt[], completedMissions: string[]): n
   const numeric = unaided.some((a) => a.type === 'predict' || a.type === 'numeric');
   if (completedMissions.length === 0 || !numeric) return 0;
   const designs = new Set(unaided.filter((a) => a.type === 'design').map((a) => `${a.missionId}/${a.stepId}`));
-  const all = ['M001', 'M002', 'M003', 'M004'].every((id) => completedMissions.includes(id));
-  return all && designs.size >= 2 ? 2 : 1;
+  const completed = (...ids: string[]) => ids.every((id) => completedMissions.includes(id));
+  if (!completed('M001', 'M002', 'M003', 'M004') || designs.size < 2) return 1;
+  const diagnoses = new Set(unaided.filter((a) => a.type === 'diagnose').map((a) => `${a.missionId}/${a.stepId}`));
+  return completed('M005', 'M006', 'M007', 'M008') && diagnoses.size >= 2 ? 3 : 2;
 }
 
 export interface Achievement {
@@ -122,6 +124,14 @@ export function computeAchievements(attempts: Attempt[], completedMissions: stri
     {
       id: 'robust', name: '負荷の変化に耐える回路を設計した', condition: 'Mission 004の設計課題(負荷に強い分圧回路)をヒントなしで達成する',
       earned: designs.some((a) => a.missionId === 'M004' && a.stepId === 's6' && a.hintLevel === 0),
+    },
+    {
+      id: 'unknown', name: '未知の抵抗値を測定で突き止めた', condition: 'Mission 007で、測定値から未知の抵抗値を求める',
+      earned: passed.some((a) => a.missionId === 'M007' && a.stepId === 's3' && a.itemId === 'q1'),
+    },
+    {
+      id: 'diagnose', name: '測定を根拠に故障を特定した', condition: 'Mission 008の2件の故障診断を達成する',
+      earned: new Set(passed.filter((a) => a.type === 'diagnose' && a.missionId === 'M008').map((a) => a.stepId)).size >= 2,
     },
   ];
 }

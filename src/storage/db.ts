@@ -23,6 +23,8 @@ export class LabDatabase extends Dexie {
       reviews: 'id, dueAt',
       sessions: 'id, at',
     });
+    // 版2は値の種類が増えただけで、索引も既存の内容も変わらない(types.tsのBACKUP_VERSIONを参照)。
+    this.version(2);
   }
 }
 

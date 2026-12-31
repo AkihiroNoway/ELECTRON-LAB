@@ -39,6 +39,16 @@ export function ComponentSymbol({ component: c }: { component: Pick<CircuitCompo
           <circle cx={20} r={3} className="fill-surface" />
         </>
       );
+    case 'led':
+      return (
+        <>
+          <rect x={-12} y={-13} width={24} height={26} className="fill-surface" stroke="none" />
+          <path d="M-40 0H-12M12 0H40" />
+          <path d="M-12 -13V13L12 0Z" className="fill-surface" />
+          <path d="M12 -13V13" />
+          <path d="M-2 15L6 25M1.5 24L6 25L6 20M7 13L15 23M10.5 22L15 23L15 18" />
+        </>
+      );
     case 'ammeter':
     case 'voltmeter':
     case 'ohmmeter':

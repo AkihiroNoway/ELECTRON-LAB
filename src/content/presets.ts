@@ -1,7 +1,7 @@
 import { createComponent, createDocument } from '../engine/circuit/build';
-import type { CircuitComponent, CircuitDocument, ComponentKind, ParamValue, Rotation } from '../engine/circuit/types';
+import type { CircuitComponent, CircuitDocument, ComponentKind, Fault, ParamValue, Rotation } from '../engine/circuit/types';
 
-type Options = { params?: Record<string, ParamValue>; fixed?: boolean; lockedParams?: string[]; enabled?: boolean };
+type Options = { params?: Record<string, ParamValue>; fixed?: boolean; lockedParams?: string[]; enabled?: boolean; hidden?: boolean; fault?: Fault };
 
 /** IDとラベルをそろえて部品を作る。 */
 export const part = (
@@ -156,6 +156,70 @@ const batteryCircuit = createDocument(
   ],
 );
 
+/** LEDと電流制限抵抗。電圧計はLEDの両端につなぐ。 */
+export const ledCircuit = (voltage: number, resistance: number): CircuitDocument =>
+  createDocument(
+    'led',
+    'LEDと電流制限抵抗',
+    [
+      part('vsource', 'V1', 160, 240, 90, { params: { voltage }, fixed: true, lockedParams: ['internalResistance'] }),
+      part('ammeter', 'A1', 260, 100, 0, { fixed: true }),
+      part('resistor', 'R1', 400, 100, 0, { params: { resistance }, fixed: true }),
+      part('led', 'LED1', 520, 240, 90, { fixed: true, lockedParams: ['forwardVoltage', 'onResistance', 'ratedCurrent'] }),
+      part('voltmeter', 'VM1', 640, 240, 90, { fixed: true }),
+      part('ground', 'GND1', 160, 380, 0, { fixed: true }),
+    ],
+    [
+      ['V1.p', 'A1.p'], ['A1.n', 'R1.a'], ['R1.b', 'LED1.a'], ['LED1.a', 'VM1.p'],
+      ['LED1.k', 'VM1.n'], ['V1.n', 'LED1.k'], ['V1.n', 'GND1.g'],
+    ],
+  );
+
+/** 2つの電源が1本の抵抗R3に電流を供給する回路。直列と並列だけでは解けない。 */
+export const twoSourceCircuit = (v1: number, v2: number, closed: boolean): CircuitDocument =>
+  createDocument(
+    'two-sources',
+    '2つの電源と3本の抵抗',
+    [
+      part('vsource', 'V1', 120, 280, 90, { params: { voltage: v1 }, fixed: true, lockedParams: ['internalResistance'] }),
+      part('switch', 'S1', 200, 120, 0, { params: { closed }, fixed: true }),
+      part('resistor', 'R1', 300, 120, 0, { params: { resistance: 1000 }, fixed: true }),
+      part('ammeter', 'A1', 400, 120, 0, { fixed: true }),
+      part('ammeter', 'A3', 480, 220, 90, { fixed: true }),
+      part('resistor', 'R3', 480, 340, 90, { params: { resistance: 1000 }, fixed: true }),
+      part('ammeter', 'A2', 560, 120, 180, { fixed: true }),
+      part('resistor', 'R2', 660, 120, 180, { params: { resistance: 1000 }, fixed: true }),
+      part('switch', 'S2', 760, 120, 180, { params: { closed }, fixed: true }),
+      part('vsource', 'V2', 840, 280, 90, { params: { voltage: v2 }, fixed: true, lockedParams: ['internalResistance'] }),
+      part('ground', 'GND1', 480, 460, 0, { fixed: true }),
+    ],
+    [
+      ['V1.p', 'S1.a'], ['S1.b', 'R1.a'], ['R1.b', 'A1.p'], ['A1.n', 'A3.p'], ['A2.n', 'A3.p'],
+      ['A3.n', 'R3.a'], ['R2.b', 'A2.p'], ['S2.b', 'R2.a'], ['V2.p', 'S2.a'],
+      ['R3.b', 'GND1.g'], ['V1.n', 'GND1.g'], ['V2.n', 'GND1.g'],
+    ],
+  );
+
+/** 負荷RLを変えて、電源の端子電圧と電流を測る回路。 */
+export const sourceUnderTest = (voltage: number, internalResistance: number, load: number, hidden: boolean): CircuitDocument =>
+  createDocument(
+    'source-test',
+    '電源の外部特性の測定',
+    [
+      part('vsource', 'V1', 160, 240, 90, {
+        params: { voltage, internalResistance }, fixed: true, lockedParams: ['voltage', 'internalResistance'],
+        ...(hidden ? { hidden: true } : {}),
+      }),
+      part('ammeter', 'A1', 300, 120, 0, { fixed: true }),
+      part('resistor', 'RL', 460, 240, 90, { params: { resistance: load }, fixed: true }),
+      part('voltmeter', 'VM1', 600, 240, 90, { fixed: true }),
+      part('ground', 'GND1', 160, 380, 0, { fixed: true }),
+    ],
+    [
+      ['V1.p', 'A1.p'], ['A1.n', 'RL.a'], ['RL.a', 'VM1.p'], ['RL.b', 'VM1.n'], ['V1.n', 'RL.b'], ['V1.n', 'GND1.g'],
+    ],
+  );
+
 export interface Preset {
   id: string;
   title: string;
@@ -176,6 +240,9 @@ export const PRESETS: Preset[] = [
   { id: 'divider', title: '分圧回路', description: '2本の抵抗で電圧を分ける。', circuit: unlock(dividerCircuit(3000, 2000)) },
   { id: 'switch', title: 'スイッチと電圧', description: '電流が0でも電圧が現れることを確かめる。', circuit: switchCircuit },
   { id: 'battery', title: '電源の内部抵抗', description: '負荷を変えて端子電圧の低下を見る。', circuit: batteryCircuit },
+  { id: 'led', title: 'LEDと電流制限抵抗', description: '抵抗と電圧を変えて、LEDの電流を調べる。', circuit: unlock(ledCircuit(5, 330)) },
+  { id: 'two-sources', title: '2つの電源', description: '電流則と電圧則を、測定値で確かめる。', circuit: unlock(twoSourceCircuit(12, 9, true)) },
+  { id: 'max-power', title: '負荷と取り出せる電力', description: '負荷を変えて、電力と効率を比べる。', circuit: unlock(sourceUnderTest(6, 10, 30, false)) },
   { id: 'bridge', title: 'ブリッジ回路', description: '平衡条件と中央の電流を調べる。', circuit: bridgeCircuit },
   { id: 'bench', title: '合成抵抗の測定', description: '抵抗を追加してA-B間の抵抗を測る。', circuit: unlock(resistanceBench()) },
 ];

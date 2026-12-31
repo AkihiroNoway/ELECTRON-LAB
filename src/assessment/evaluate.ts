@@ -1,6 +1,6 @@
 import type { Check, Quantity, Question, StepOf } from '../content/schema';
 import { compileCircuit } from '../engine/circuit/netlist';
-import { terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
+import { isBlind, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
 import { equivalentResistance } from '../engine/dc/equivalent';
 import { simulateDc } from '../engine/dc/simulate';
 import { formatSI, type Unit } from '../engine/units/si';
@@ -165,12 +165,19 @@ export interface MeasurementRow {
 const sameValue = (a: number | boolean | undefined, b: number): boolean =>
   typeof a === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(b), 1e-12);
 
+/** 0でない値を示している測定器の数。つなぎ忘れた測定器だけの記録を区別するために使う。 */
+const activeMeters = (row: MeasurementRow): number =>
+  Object.values(row.readings).filter((r) =>
+    r.kind === 'ammeter' ? r.i !== null && Math.abs(r.i) > 1e-12 : r.kind === 'voltmeter' && r.v !== null && Math.abs(r.v) > 1e-12,
+  ).length;
+
 export function evaluateObserve(
   step: StepOf<'observe'>,
   rows: MeasurementRow[],
 ): Array<{ label: string; have: number; need: number; done: boolean }> {
   return step.records.map((rule) => {
     const matching = rows.filter((row) =>
+      activeMeters(row) >= rule.minMeters &&
       rule.where.every((w) => {
         const value = row.params[`${w.component}.${w.param}`];
         return typeof value === 'number' && sameValue(value, w.value) !== w.not;
@@ -231,7 +238,10 @@ export function simulateQuestion(q: Question): number | null {
   return measureQuantity(doc, simulateDc(doc), q.simulate.quantity);
 }
 
-/** 現在の回路と解析結果から、測定記録を1行作る。 */
+/**
+ * 現在の回路と解析結果から、測定記録を1行作る。
+ * 値を伏せた部品や故障のある回路では、測定器の指示と、見えている設定値だけを残す。
+ */
 export function createRow(
   id: string,
   at: number,
@@ -241,13 +251,14 @@ export function createRow(
   sim: SimulationResult,
 ): MeasurementRow {
   const row: MeasurementRow = { id, at, context, stepId, params: {}, readings: {}, ohms: {} };
+  const blind = isBlind(doc);
   for (const c of doc.components) {
     if (!c.enabled) continue;
-    for (const [key, value] of Object.entries(c.params)) {
+    if (!c.hidden) for (const [key, value] of Object.entries(c.params)) {
       if (typeof value !== 'string') row.params[`${c.label}.${key}`] = value;
     }
     const state = sim.elements[c.id];
-    if (state) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
+    if (state && (!blind || METER_KINDS.includes(c.kind))) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
     const ohm = sim.ohmReadings[c.id];
     if (ohm) row.ohms[c.label] = ohm.status === 'value' ? ohm.ohms : null;
   }

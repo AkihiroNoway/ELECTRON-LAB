@@ -7,7 +7,7 @@ import {
   type SimulationResult,
 } from '../circuit/types';
 import { equivalentResistance } from './equivalent';
-import { solveNetlist } from './solveNetlist';
+import { solveWithLeds } from './solveWithLeds';
 
 /** 回路図データの直流定常状態を解析する。ReactやDOMには依存しない。 */
 export function simulateDc(doc: CircuitDocument): SimulationResult {
@@ -55,7 +55,7 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
   }
   if (all.some((d) => d.severity === 'error')) return finish({});
 
-  const solution = solveNetlist(netlist);
+  const solution = solveWithLeds(netlist);
   all.push(...solution.diagnostics);
   if (solution.status === 'error') return finish({});
 
@@ -86,6 +86,15 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
         severity: 'warning',
         message: `${c.label}の2端子は互いにつながっていない回路にあり、電位差が決まりません。`,
         advice: '測定したい部品の両端に、電圧計を並列に接続してください。',
+        componentIds: [c.id],
+      });
+    }
+    if (c.kind === 'led' && state.i !== null && state.i > (c.params.ratedCurrent as number) * (1 + 1e-9)) {
+      all.push({
+        code: 'LED_OVER_CURRENT',
+        severity: 'warning',
+        message: `${c.label}の電流が定格電流を超えています。`,
+        advice: '現実のLEDは発熱で劣化または破損します。直列の抵抗を大きくして、電流を減らしてください。',
         componentIds: [c.id],
       });
     }

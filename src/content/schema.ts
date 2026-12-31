@@ -3,7 +3,12 @@ import { z } from 'zod';
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
 const componentKind = z.enum([
-  'resistor', 'vsource', 'isource', 'switch', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+  'resistor', 'vsource', 'isource', 'switch', 'led', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+]);
+
+const fault = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('open') }),
+  z.object({ type: z.literal('value'), param: z.string(), value: z.number() }),
 ]);
 
 const terminalRef = z.object({ component: z.string().min(1), terminal: z.string().min(1) });
@@ -25,6 +30,8 @@ export const circuitDocumentSchema = z.object({
         enabled: z.boolean(),
         fixed: z.boolean().optional(),
         lockedParams: z.array(z.string()).optional(),
+        hidden: z.boolean().optional(),
+        fault: fault.optional(),
       }),
     )
     .max(1000),
@@ -133,6 +140,8 @@ const stepBase = {
   skills: z.array(skillId),
   circuit: circuitDocumentSchema.optional(),
   hints: hints.optional(),
+  /** 設計課題以外の手順で、学習者が追加できる部品(測定器など)。 */
+  tools: z.array(componentKind).default([]),
 };
 
 const step = z.discriminatedUnion('type', [
@@ -148,6 +157,8 @@ const step = z.discriminatedUnion('type', [
           param: z.string(),
           distinct: z.number().int().positive(),
           where: z.array(z.object({ component: z.string(), param: z.string(), value: z.number(), not: z.boolean().default(false) })).default([]),
+          /** 0でない値を示す測定器が、この数以上ある記録だけを数える。 */
+          minMeters: z.number().int().default(0),
         }),
       )
       .min(1),
@@ -173,6 +184,17 @@ const step = z.discriminatedUnion('type', [
   }),
   z.object({ ...stepBase, type: z.literal('numeric'), questions: z.array(question).min(1) }),
   z.object({ ...stepBase, type: z.literal('choice'), question: choiceQuestion, explanation: z.string() }),
+  z.object({
+    ...stepBase,
+    type: z.literal('diagnose'),
+    /** 利用者から報告された症状。 */
+    symptom: z.string(),
+    /** 故障の仮説。faultがnullの候補は「正常」を表す。 */
+    candidates: z
+      .array(z.object({ id: z.string(), label: z.string(), component: z.string().nullable(), fault: fault.nullable() }))
+      .min(3),
+    explanation: z.string(),
+  }),
   z.object({
     ...stepBase,
     type: z.literal('explain'),

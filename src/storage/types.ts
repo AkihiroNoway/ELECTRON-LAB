@@ -10,7 +10,7 @@ export const attemptSchema = z.object({
   stepId: z.string(),
   /** 設問番号、または誤概念のID。 */
   itemId: z.string(),
-  type: z.enum(['predict', 'design', 'numeric', 'choice', 'review', 'misconception']),
+  type: z.enum(['predict', 'design', 'numeric', 'choice', 'diagnose', 'review', 'misconception']),
   input: z.string(),
   correct: z.boolean(),
   hintLevel: z.number().int().min(0).max(5),
@@ -90,7 +90,10 @@ export const sessionSchema = z.object({
 export type StudySession = z.infer<typeof sessionSchema>;
 
 export const BACKUP_FORMAT = 'electron-lab-backup';
-export const BACKUP_VERSION = 1;
+/**
+ * 版2: LED、値を伏せた部品(hidden)、故障(fault)、故障診断の解答(diagnose)を追加した。
+ */
+export const BACKUP_VERSION = 2;
 
 export const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT),

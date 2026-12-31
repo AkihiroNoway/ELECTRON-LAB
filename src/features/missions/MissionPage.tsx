@@ -24,7 +24,7 @@ export function circuitOwner(mission: Mission, stepId: string): MissionStep | un
 const restrictionOf = (step: MissionStep): Restriction =>
   step.type === 'design'
     ? { allowedKinds: step.allowedKinds, partDefaults: step.partDefaults as Restriction['partDefaults'] }
-    : { allowedKinds: [], partDefaults: [] };
+    : { allowedKinds: step.tools, partDefaults: [] };
 
 export function MissionPage({ mission }: { mission: Mission }) {
   const progress = useLiveQuery(() => db.progress.get(mission.id).then((p) => p ?? null), [mission.id]);

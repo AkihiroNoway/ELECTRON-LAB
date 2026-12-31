@@ -1,10 +1,11 @@
 import { useSettings, type FlowMode } from '../../app/settings';
 import { COMPONENT_LIBRARY, PLANNED_COMPONENTS } from '../../engine/circuit/library';
 import type { ComponentKind } from '../../engine/circuit/types';
+import { isBlind } from '../../engine/circuit/types';
 import { isAllowed, useLab } from './store';
 import { ComponentSymbol } from './Symbol';
 
-const CATEGORIES = ['基本部品', '電源', '測定器', '補助'] as const;
+const CATEGORIES = ['基本部品', '電源', '半導体', '測定器', '補助'] as const;
 const KINDS = Object.values(COMPONENT_LIBRARY);
 
 export function Palette() {
@@ -87,6 +88,7 @@ const FLOW_LABELS: Record<FlowMode, string> = { none: '表示しない', current
 
 export function ViewOptions() {
   const s = useSettings();
+  const blind = useLab((l) => isBlind(l.doc));
   const toggles = [
     ['showPotential', '節点の電位'],
     ['showVoltage', '部品の電圧'],
@@ -96,15 +98,16 @@ export function ViewOptions() {
   return (
     <section aria-label="表示の設定">
       <h2>見える化</h2>
+      {blind && <p className="note">値を伏せた部品か故障のある回路です。電位、電流、電力は表示しません。電圧計と電流計で測ってください。</p>}
       {toggles.map(([key, label]) => (
         <label key={key} className="check">
-          <input type="checkbox" checked={s[key]} onChange={(e) => s.update({ [key]: e.target.checked })} />
+          <input type="checkbox" checked={s[key]} disabled={blind} onChange={(e) => s.update({ [key]: e.target.checked })} />
           {label}
         </label>
       ))}
       <label className="field">
         流れの表示
-        <select value={s.flow} onChange={(e) => s.update({ flow: e.target.value as FlowMode })}>
+        <select value={s.flow} disabled={blind} onChange={(e) => s.update({ flow: e.target.value as FlowMode })}>
           {Object.entries(FLOW_LABELS).map(([value, label]) => (
             <option key={value} value={value}>{label}</option>
           ))}

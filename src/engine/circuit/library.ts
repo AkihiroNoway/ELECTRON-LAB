@@ -44,7 +44,7 @@ export interface ComponentSpec {
   nameJa: string;
   nameEn: string;
   prefix: string;
-  category: '基本部品' | '電源' | '測定器' | '補助';
+  category: '基本部品' | '電源' | '半導体' | '測定器' | '補助';
   terminals: TerminalSpec[];
   defaultRotation: 0 | 90 | 180 | 270;
   params: ParamSpec[];
@@ -186,6 +186,36 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     misconception: '開いたスイッチの両端にも電圧は現れる。電圧があっても経路がなければ電流は流れない。',
     relatedWorlds: ['W02', 'W15'],
   },
+  led: {
+    kind: 'led',
+    nameJa: 'LED',
+    nameEn: 'Light-emitting diode',
+    prefix: 'LED',
+    category: '半導体',
+    terminals: TWO_TERMINALS('a', 'k', 'アノード(正側)', 'カソード(負側)'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number', key: 'forwardVoltage', label: '順方向電圧', unit: 'V', default: 2, min: 0.1, max: 10,
+        slider: { min: 1.5, max: 3.6, scale: 'linear', step: 0.05 },
+      },
+      {
+        type: 'number', key: 'onResistance', label: '導通時の抵抗', unit: 'Ω', default: 0, min: 0, max: 1000,
+        slider: { min: 0, max: 50, scale: 'linear', step: 1 },
+      },
+      {
+        type: 'number', key: 'ratedCurrent', label: '定格電流', unit: 'A', default: 0.02, min: 1e-4, max: 5,
+        slider: { min: 0.005, max: 0.05, scale: 'linear', step: 0.001 },
+      },
+    ],
+    principle: 'PN接合に順方向の電流を流すと、電子と正孔が再結合するときのエネルギーの一部が光になる。',
+    mathModel: 'i > 0:\\ v = V_F + r_d\\,i,\\qquad v < V_F:\\ i = 0',
+    purpose: '表示、照明、フォトカプラ、光通信の光源。',
+    validRange: '順方向電圧0.1～10 V。電流が定格以下で、温度が一定の範囲。',
+    simplification: '順方向電圧に達するまで電流を0、達した後は一定電圧(と導通時の抵抗)とみなす定電圧降下モデル。指数関数的な特性、温度依存、逆方向の漏れ電流と降伏、破壊、明るさを計算しない。',
+    misconception: 'LEDは電圧で明るさが決まる部品ではない。わずかな電圧の差で電流が大きく変わるため、電流を制限する抵抗などが必要である。',
+    relatedWorlds: ['W02', 'W06'],
+  },
   ground: {
     kind: 'ground',
     nameJa: '接地(基準電位)',
@@ -318,7 +348,7 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
 export const PLANNED_COMPONENTS: ReadonlyArray<{ category: string; names: string[]; phase: number }> = [
   { category: '受動素子', names: ['可変抵抗', 'コンデンサ', 'コイル'], phase: 3 },
   { category: '信号源', names: ['交流電圧源', 'パルス電圧源'], phase: 4 },
-  { category: '半導体', names: ['ダイオード', 'LED', 'トランジスタ', 'MOSFET'], phase: 6 },
+  { category: '半導体', names: ['ダイオード', 'トランジスタ', 'MOSFET'], phase: 6 },
   { category: 'アナログ・デジタル', names: ['オペアンプ', '論理ゲート', 'フリップフロップ'], phase: 7 },
   { category: '電気機器', names: ['変圧器', 'DCモーター', '仮想バッテリー'], phase: 9 },
 ];

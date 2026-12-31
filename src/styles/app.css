@@ -274,3 +274,8 @@ tbody th { font-weight: normal; }
   header nav { flex-wrap: wrap; }
   .where { display: none; }
 }
+.hypotheses { margin: .8rem 0; border: 1px solid var(--line); padding: .3rem .8rem .5rem; }
+.diagnosis-log { margin: .5rem 0; padding-left: 1.6rem; }
+.sweep .graph-controls { flex: 0 1 300px; flex-flow: row wrap; align-content: flex-start; }
+.sweep .slopes, .sweep .note { flex-basis: 100%; }
+.sweep input[type='text'] { width: 5rem; }

@@ -8,9 +8,11 @@ import { formatSI, type Unit } from '../../engine/units/si';
 import { db } from '../../storage/db';
 import { dateStamp, downloadText } from '../../utils/download';
 import { buildColumns, linearFit, toCsv, type Column } from './columns';
+import { ComparePanel } from './ComparePanel';
 import { useLab } from './store';
+import { SweepPanel } from './SweepPanel';
 
-type Tab = 'records' | 'graph' | 'diagnostics' | 'basis';
+type Tab = 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
 
 export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationResult | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
   const [tab, setTab] = useState<Tab>('records');
@@ -19,6 +21,8 @@ export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationRes
   const tabs: Array<[Tab, string]> = [
     ['records', `測定記録(${rows.length})`],
     ['graph', 'グラフ'],
+    ['compare', '記録の比較'],
+    ['sweep', '掃引'],
     ['diagnostics', `診断(${problems.length})`],
     ['basis', '計算の根拠'],
   ];
@@ -40,6 +44,8 @@ export function BottomPanel({ sim, rows, context, stepId }: { sim: SimulationRes
       <div className="tab-body" role="tabpanel">
         {tab === 'records' && <Records rows={rows} columns={columns} />}
         {tab === 'graph' && <Graph rows={rows} columns={columns} />}
+        {tab === 'compare' && <ComparePanel rows={rows} columns={columns} />}
+        {tab === 'sweep' && <SweepPanel />}
         {tab === 'diagnostics' && <Diagnostics sim={sim} />}
         {tab === 'basis' && <Basis sim={sim} />}
       </div>
@@ -142,6 +148,7 @@ function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] })
                   ? unit === null ? `傾き ${Number(s.fit.slope.toPrecision(4))} ${y.unit}/${x.unit}` : `傾き ${formatSI(s.fit.slope, unit)}`
                   : '傾きを求めるには、横軸の値が2種類以上必要'}
               </dd>
+              {s.fit && <dd>縦軸の切片 {formatSI(s.fit.intercept, y.unit)}</dd>}
             </div>
           ))}
         </dl>
@@ -177,12 +184,12 @@ function Basis({ sim }: { sim: SimulationResult | null }) {
     <div className="basis">
       <dl className="about">
         <dt>分類</dt><dd>理想化された物理モデルの数値解析(直流定常状態)</dd>
-        <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。</dd>
+        <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。LEDがある場合は、導通と非導通を仮定して解き、仮定と矛盾しない解だけを採用する。</dd>
         <dt>使用する方程式</dt>
         <dd>
           <Formula latex={'\\begin{bmatrix} G & B \\\\ C & D \\end{bmatrix}\\begin{bmatrix} v \\\\ i \\end{bmatrix} = \\begin{bmatrix} I_s \\\\ E \\end{bmatrix}'} block />
         </dd>
-        <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。</dd>
+        <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。LEDは、導通中の電圧が「順方向電圧 + 導通時の抵抗×電流」になる定電圧降下モデル。</dd>
         <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、スイッチを切り替えた瞬間の変化。</dd>
         <dt>数値誤差</dt>
         <dd>

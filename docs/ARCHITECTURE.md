@@ -27,6 +27,7 @@ features(画面) → assessment(判定) → engine(物理計算)
 
 1. `circuit/netlist.ts` 配線を素集合データ構造でまとめ、導線でつながった端子を1つの節点にする。
 2. `dc/solveNetlist.ts` 回路を電流の通り道ごとに分け、解けない構造を調べてから、MNAの連立方程式を作って解く。
+   LEDがある場合は、`dc/solveWithLeds.ts`が導通と非導通の組合せごとに解き、矛盾しない解が1つに決まるときだけ採用する。
 3. `solver/linear.ts` 行と列の大きさをそろえ、部分ピボット選択付きLU分解と1回の反復改良で解く。
 4. 解とは別に、部品の電流からKCLと電力収支を計算し、合わなければ結果を拒否する。
 5. `dc/simulate.ts` 測定器の読みと、学習者向けの診断を作る。
@@ -47,9 +48,22 @@ features(画面) → assessment(判定) → engine(物理計算)
 | Measurement、Attempt、LearningRecord、ReviewSchedule | `storage/types.ts` |
 | MasteryEvidence | 保存しない。解答履歴から毎回求める |
 | Lesson | ミッションの手順に統合 |
-| Waveform、Fault、SimulationConfig、ExperimentReport | 未実装。使う段階で定義する |
+| Fault | `engine/circuit/types.ts`。部品の`fault`に断線または値のずれを持たせ、同じエンジンで解く |
+| Waveform、SimulationConfig、ExperimentReport | 未実装。使う段階で定義する |
+
+## 値を伏せた部品と故障
+
+部品の`hidden`は値を伏せること、`fault`は故障を表します。どちらかを含む回路では`isBlind`が真になり、画面は電位、部品の電圧・電流・電力、流れの点を表示せず、記録とCSVにも測定器の指示だけを残します。掃引も使えません。
+
+故障診断の判定(`assessment/diagnosis.ts`)は、正解の一覧と比べません。候補の故障を1つずつ仮定して現在の回路を解き、測定器の指示が1 %を超えて異なる仮説を除きます。残りが1つになった時点で、特定できたとみなします。
+
+## 掃引
+
+`assessment/sweep.ts`が`applyOverrides`で部品定数を置き換え、61点を解きます。編集中の回路は変更しません。解けない点は除き、その数を表示します。
 
 ## 保存データの互換性
+
+現在の書き出し形式は版2です。版2ではLED、`hidden`、`fault`、故障診断の解答を追加しました。版1のデータは内容を変えずに読み込めます。
 
 回路は`schemaVersion`、書き出したJSONは`version`を持ちます。新しい版のデータは読み込まずに理由を示します。形式を変えるときは`storage/backup.ts`の`MIGRATIONS`に変換関数を加えます。読込みは追加と上書きだけで、既存のデータを削除しません。
 

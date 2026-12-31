@@ -56,7 +56,16 @@ export function linearFit(points: Array<{ x: number; y: number }>): { slope: num
   return { slope, intercept: my - slope * mx };
 }
 
-/** 全部品の電圧・電流・電力をSI基本単位で出力する。Excelで文字化けしないようBOMを付ける。 */
+/** 表をCSVにする。Excelで文字化けしないようBOMを付ける。 */
+export function tableCsv(lines: unknown[][]): string {
+  const cell = (value: unknown): string => {
+    const text = value === null || value === undefined ? '' : String(value);
+    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  return `\uFEFF${lines.map((line) => line.map(cell).join(',')).join('\r\n')}\r\n`;
+}
+
+/** 記録した電圧・電流・電力をSI基本単位で出力する。 */
 export function toCsv(rows: MeasurementRow[]): string {
   const paramKeys = [...new Set(rows.flatMap((r) => Object.keys(r.params)))];
   const labels = [...new Set(rows.flatMap((r) => Object.keys(r.readings)))];
@@ -66,14 +75,10 @@ export function toCsv(rows: MeasurementRow[]): string {
     ...labels.flatMap((l) => [`${l}.v[V]`, `${l}.i[A]`, `${l}.p[W]`]),
     ...ohmLabels.map((l) => `${l}.R[Ω]`),
   ];
-  const cell = (value: unknown): string => {
-    const text = value === null || value === undefined ? '' : String(value);
-    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
   const lines = rows.map((r) => [
     new Date(r.at).toISOString(), r.context, ...paramKeys.map((k) => r.params[k]),
     ...labels.flatMap((l) => [r.readings[l]?.v, r.readings[l]?.i, r.readings[l]?.p]),
     ...ohmLabels.map((l) => r.ohms[l]),
   ]);
-  return `\uFEFF${[header, ...lines].map((line) => line.map(cell).join(',')).join('\r\n')}\r\n`;
+  return tableCsv([header, ...lines]);
 }

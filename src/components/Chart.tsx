@@ -29,6 +29,15 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   return ticks;
 }
 
+/** 対数目盛り。10の累乗を目盛りとし、範囲が狭いときは2と5の倍数も加える。 */
+export function logTicks(min: number, max: number): number[] {
+  const [lo, hi] = [Math.floor(Math.log10(min)), Math.ceil(Math.log10(max))];
+  const steps = hi - lo <= 2 ? [1, 2, 5] : [1];
+  const ticks: number[] = [];
+  for (let e = lo; e <= hi; e++) for (const s of steps) ticks.push(Number((s * 10 ** e).toPrecision(12)));
+  return ticks.filter((t) => t >= min * (1 - 1e-9) && t <= max * (1 + 1e-9));
+}
+
 function range(values: number[]): [number, number] {
   let min = Math.min(0, ...values);
   let max = Math.max(0, ...values);
@@ -49,16 +58,28 @@ function Marker({ shape, x, y, className }: { shape: (typeof MARKERS)[number]; x
 }
 
 /** 軸名・単位・凡例を必ず表示するXYグラフ。系列は色に加えて記号と線種でも区別する。 */
-export function Chart({ title, x, y, series, height = 230 }: { title: string; x: Axis; y: Axis; series: ChartSeries[]; height?: number }) {
+export function Chart({ title, x, y, series, height = 230, logX = false }: {
+  title: string;
+  x: Axis;
+  y: Axis;
+  series: ChartSeries[];
+  height?: number;
+  /** 横軸を対数目盛りにする。値はすべて正であること。 */
+  logX?: boolean;
+}) {
   const [hover, setHover] = useState<{ series: number; point: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const clipId = useId();
   const all = series.flatMap((s) => s.points);
-  const [xMin, xMax] = useMemo(() => range(all.map((p) => p.x)), [all]);
+  const [xMin, xMax] = useMemo((): [number, number] => {
+    const xs = all.map((p) => p.x);
+    return logX ? [Math.min(...xs), Math.max(...xs)] : range(xs);
+  }, [all, logX]);
   const [yMin, yMax] = useMemo(() => range(all.map((p) => p.y)), [all]);
   const plotW = WIDTH - MARGIN.left - MARGIN.right;
   const plotH = height - MARGIN.top - MARGIN.bottom;
-  const px = (v: number) => MARGIN.left + ((v - xMin) / (xMax - xMin)) * plotW;
+  const px = (v: number) =>
+    MARGIN.left + (logX ? Math.log(v / xMin) / Math.log(xMax / xMin) : (v - xMin) / (xMax - xMin)) * plotW;
   const py = (v: number) => MARGIN.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
   const tick = (v: number, unit: string) => formatSI(v, unit as Unit, 3);
   const slot = (i: number) => (i < 3 ? i + 1 : 0);
@@ -107,7 +128,7 @@ export function Chart({ title, x, y, series, height = 230 }: { title: string; x:
         <clipPath id={clipId}>
           <rect x={MARGIN.left} y={MARGIN.top - 6} width={plotW + 6} height={plotH + 12} />
         </clipPath>
-        {niceTicks(xMin, xMax).map((v) => (
+        {(logX ? logTicks(xMin, xMax) : niceTicks(xMin, xMax)).map((v) => (
           <g key={`x${v}`}>
             <line className="grid" x1={px(v)} x2={px(v)} y1={MARGIN.top} y2={MARGIN.top + plotH} />
             <text className="tick" x={px(v)} y={MARGIN.top + plotH + 15} textAnchor="middle">{tick(v, x.unit)}</text>
@@ -119,7 +140,7 @@ export function Chart({ title, x, y, series, height = 230 }: { title: string; x:
             <text className="tick" x={MARGIN.left - 6} y={py(v) + 4} textAnchor="end">{tick(v, y.unit)}</text>
           </g>
         ))}
-        <line className="axis" x1={px(0)} x2={px(0)} y1={MARGIN.top} y2={MARGIN.top + plotH} />
+        <line className="axis" x1={px(logX ? xMin : 0)} x2={px(logX ? xMin : 0)} y1={MARGIN.top} y2={MARGIN.top + plotH} />
         <line className="axis" x1={MARGIN.left} x2={MARGIN.left + plotW} y1={py(0)} y2={py(0)} />
         <text className="axis-label" x={MARGIN.left + plotW / 2} y={height - 6} textAnchor="middle">
           {x.label} [{x.unit}]

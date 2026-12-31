@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Formula } from '../../components/Math';
 import { COMPONENT_LIBRARY, validateParam, type NumberParamSpec } from '../../engine/circuit/library';
-import { terminalKey, type CircuitComponent, type SimulationResult } from '../../engine/circuit/types';
+import { isBlind, METER_KINDS, terminalKey, type CircuitComponent, type SimulationResult } from '../../engine/circuit/types';
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { useLab } from './store';
 
@@ -38,14 +38,17 @@ export function Inspector({ sim }: { sim: SimulationResult | null }) {
   if (!component) return null;
 
   const spec = COMPONENT_LIBRARY[component.kind];
-  const state = sim?.status === 'ok' ? sim.elements[component.id] : undefined;
+  const visible = !isBlind(doc) || METER_KINDS.includes(component.kind);
+  const state = sim?.status === 'ok' && visible ? sim.elements[component.id] : undefined;
 
   return (
     <section className="inspector" aria-label="選択した部品" key={component.id}>
       <h2>
         {component.label} <small>{spec.nameJa}({spec.nameEn})</small>
       </h2>
-      {spec.params.map((p) => {
+      {component.hidden && <p className="note">この部品の値は伏せられています。測定値から推定してください。</p>}
+      {!visible && !component.hidden && <p className="note">表示している値は部品の表示値です。実際の状態は、測定器で確かめてください。</p>}
+      {!component.hidden && spec.params.map((p) => {
         const locked = component.lockedParams?.includes(p.key) ?? false;
         const value = component.params[p.key];
         if (p.type === 'number') return <NumberField key={p.key} component={component} spec={p} locked={locked} />;

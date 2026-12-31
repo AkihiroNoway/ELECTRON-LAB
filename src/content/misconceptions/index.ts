@@ -120,6 +120,24 @@ const seeds: Array<Parameters<typeof misconceptionSchema.parse>[0]> = [
       options: [opt('1 kΩよりわずかに小さい', true, '正しい。合成抵抗は最も小さい抵抗より小さくなる。'), opt('1 kΩと1 MΩの間', false, '平均ではない。どの抵抗よりも小さくなる。')],
     },
   },
+  {
+    id: 'max-power-max-efficiency', title: '最大電力伝送条件は最大効率条件と同じである', world: 'W02',
+    why: '「最大」という言葉から、無駄も最も少ない状態だと考えやすい。',
+    detect: {
+      prompt: '内部抵抗10 Ωの電源に、10 Ωの負荷をつなぐと、負荷の電力は最大になる。このときの効率はどれか。',
+      options: [
+        opt('ほぼ100 %', false, '内部抵抗にも、負荷と同じ電流が流れている。そこで失われる電力を考えよう。'),
+        opt('50 %', true, '正しい。内部抵抗と負荷の抵抗が等しいので、電力は半分ずつに分かれる。'),
+      ],
+    },
+    experiment: { preset: 'max-power', instruction: '下の「掃引」で、RLの抵抗値を1 Ωから100 Ωまで変え、RLの電力を調べる。最大になる10 Ωと、90 Ωの場合について、RLの電力と、起電力が供給する電力(6 V×電流)の比を比べる。' },
+    principle: '負荷の電力は $E^2R_L/(r+R_L)^2$、効率は $R_L/(r+R_L)$ である。前者は $R_L = r$ で最大になるが、後者は $R_L$ が大きいほど1に近づく。',
+    conditions: '電源の起電力と内部抵抗が決まっていて、負荷だけを変える場合の関係である。負荷が決まっている場合は、内部抵抗が小さいほど電力も効率も高い。',
+    recheck: {
+      prompt: '内部抵抗1 Ωの電池で、できるだけ無駄なく機器を動かしたい。負荷抵抗はどれがよいか。',
+      options: [opt('1 Ω', false, '電力は最大になるが、半分は電池の中で熱になる。'), opt('1 Ωより十分に大きい値', true, '正しい。内部抵抗で失われる割合が小さくなる。')],
+    },
+  },
 ];
 
 export const MISCONCEPTIONS: Misconception[] = seeds.map((s) => misconceptionSchema.parse(s));
@@ -127,7 +145,6 @@ export const misconceptionById = (id: string): Misconception | undefined => MISC
 
 /** 仕様にあるが、関連する回路が未実装のため、まだ学習できない誤概念。 */
 export const PLANNED_MISCONCEPTIONS: ReadonlyArray<{ title: string; phase: number }> = [
-  { title: '最大電力伝送条件は最大効率条件と同じである', phase: 2 },
   { title: 'コンデンサには常に電流が流れない', phase: 3 },
   { title: 'コンデンサ電圧は瞬時に自由に変えられる', phase: 3 },
   { title: 'コイルは電流そのものを妨げる', phase: 3 },
