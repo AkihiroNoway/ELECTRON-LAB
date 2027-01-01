@@ -3,28 +3,32 @@ import { createRow, type MeasurementRow } from '../../assessment/evaluate';
 import { Chart, type ChartSeries } from '../../components/Chart';
 import { Formula } from '../../components/Math';
 import { newId } from '../../engine/circuit/build';
-import { isDynamic, type SimulationResult } from '../../engine/circuit/types';
+import { hasAcSource, isDynamic, type SimulationResult } from '../../engine/circuit/types';
+import type { AcResult } from '../../engine/ac/simulateAc';
 import type { TransientResult } from '../../engine/transient/simulateTransient';
 import { formatSI, type Unit } from '../../engine/units/si';
 import { db } from '../../storage/db';
 import { dateStamp, downloadText } from '../../utils/download';
-import { buildColumns, linearFit, toCsv, type Column } from './columns';
+import { AcPanel } from './AcPanel';
+import { buildColumns, isEffective, linearFit, toCsv, type Column } from './columns';
 import { ComparePanel } from './ComparePanel';
 import { ScopePanel } from './ScopePanel';
 import { useLab } from './store';
 import { SweepPanel } from './SweepPanel';
 
-type Tab = 'scope' | 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
+type Tab = 'scope' | 'ac' | 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
 
-export function BottomPanel({ conceal, sim, run, time, rows, context, stepId }: { conceal: boolean; sim: SimulationResult | null; run: TransientResult | null; time: number | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
+export function BottomPanel({ conceal, sim, run, time, ac, rows, context, stepId }: { conceal: boolean; sim: SimulationResult | null; run: TransientResult | null; time: number | null; ac: AcResult | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
   const dynamic = useLab((s) => isDynamic(s.doc));
+  const alternating = useLab((s) => hasAcSource(s.doc));
   const [chosen, setTab] = useState<Tab | null>(null);
   // 波形の欄は、時間変化のある回路だけに出す。
-  const tab: Tab = chosen === null || (chosen === 'scope' && !dynamic) ? (dynamic ? 'scope' : 'records') : chosen;
+  const tab: Tab = chosen === null || (chosen === 'scope' && !dynamic) || (chosen === 'ac' && !alternating) ? (dynamic ? 'scope' : 'records') : chosen;
   const problems = sim?.diagnostics ?? [];
   const columns = useMemo(() => buildColumns(rows), [rows]);
   const tabs: Array<[Tab, string]> = [
     ...(dynamic ? [['scope', '波形'] as [Tab, string]] : []),
+    ...(alternating ? [['ac', 'フェーザと電力'] as [Tab, string]] : []),
     ['records', `測定記録(${rows.length})`],
     ['graph', 'グラフ'],
     ['compare', '記録の比較'],
@@ -35,7 +39,7 @@ export function BottomPanel({ conceal, sim, run, time, rows, context, stepId }: 
 
   const record = async () => {
     if (sim?.status !== 'ok') return;
-    await db.measurements.put(createRow(newId('m'), Date.now(), context, stepId, useLab.getState().doc, sim, time));
+    await db.measurements.put(createRow(newId('m'), Date.now(), context, stepId, useLab.getState().doc, sim, time, ac));
   };
 
   return (
@@ -49,12 +53,13 @@ export function BottomPanel({ conceal, sim, run, time, rows, context, stepId }: 
       </div>
       <div className="tab-body" role="tabpanel">
         {tab === 'scope' && (conceal ? <p className="empty">予測を記録すると、波形と時間の操作を使えます。</p> : <ScopePanel run={run} />)}
+        {tab === 'ac' && (conceal ? <p className="empty">予測を記録すると、フェーザ図と電力を見られます。</p> : <AcPanel ac={ac} />)}
         {tab === 'records' && <Records rows={rows} columns={columns} />}
         {tab === 'graph' && <Graph rows={rows} columns={columns} />}
         {tab === 'compare' && <ComparePanel rows={rows} columns={columns} />}
         {tab === 'sweep' && <SweepPanel />}
         {tab === 'diagnostics' && <Diagnostics sim={sim} />}
-        {tab === 'basis' && <Basis sim={sim} run={run} />}
+        {tab === 'basis' && <Basis sim={sim} run={run} ac={ac} />}
       </div>
     </div>
   );
@@ -107,8 +112,9 @@ const slopeUnit = (y: Unit, x: Unit): Unit | null => {
 function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
   const pick = (test: (c: Column) => boolean) => columns.find(test)?.key ?? '';
   const [chosen, setChosen] = useState<{ x?: string; y?: string; group?: string }>({});
-  const xKey = chosen.x ?? (pick((c) => c.key.startsWith('v:')) || pick(() => true));
-  const yKey = chosen.y ?? (pick((c) => c.key.startsWith('i:')) || pick((c) => c.key !== xKey));
+  const swept = rows.some(isEffective) ? pick((c) => c.key.endsWith('.frequency')) : '';
+  const xKey = chosen.x ?? (swept || undefined) ?? (pick((c) => c.key.startsWith('v:')) || pick(() => true));
+  const yKey = chosen.y ?? (pick((c) => /^i:/i.test(c.key)) || pick((c) => c.key !== xKey));
   const groupKey = chosen.group ?? pick((c) => c.role === 'condition' && c.unit === 'Ω');
   const x = columns.find((c) => c.key === xKey);
   const y = columns.find((c) => c.key === yKey);
@@ -185,14 +191,20 @@ function Diagnostics({ sim }: { sim: SimulationResult | null }) {
   );
 }
 
-function Basis({ sim, run }: { sim: SimulationResult | null; run: TransientResult | null }) {
+function Basis({ sim, run, ac }: { sim: SimulationResult | null; run: TransientResult | null; ac: AcResult | null }) {
   const q = sim?.quality;
   return (
     <div className="basis">
       <dl className="about">
-        <dt>分類</dt><dd>理想化された物理モデルの数値解析({run ? '時間変化' : '直流定常状態'})</dd>
+        <dt>分類</dt><dd>理想化された物理モデルの数値解析({ac ? '交流の定常状態' : run ? '時間変化' : '直流定常状態'})</dd>
         <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。LEDがある場合は、導通と非導通を仮定して解き、仮定と矛盾しない解だけを採用する。</dd>
-        {run && (
+        {ac && (
+          <>
+            <dt>交流の計算</dt>
+            <dd>正弦波を大きさと位相を持つ複素数(フェーザ)で表し、コンデンサを1/(jωC)、コイルをjωLのインピーダンスとして、複素数の連立方程式を解く。周波数の異なる電源と直流電源は、成分ごとに解いて重ね合わせる。</dd>
+          </>
+        )}
+        {run && !ac && (
           <>
             <dt>時間変化の計算</dt>
             <dd>コンデンサとコイルを、短い時間ごとに抵抗と電圧源へ置き換えて解く(L安定な2次精度のSDIRK法)。刻みは、1歩の誤差の目安が最大値の0.02 %以下になるように自動で変える。{run.samples.length > 0 && `今回の計算は${run.samples.length}点。`}</dd>

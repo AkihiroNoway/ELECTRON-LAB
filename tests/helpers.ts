@@ -8,6 +8,8 @@ export const R = (id: string, resistance: number) =>
   createComponent('resistor', at, { id, label: id, params: { resistance } });
 export const V = (id: string, voltage: number, internalResistance = 0) =>
   createComponent('vsource', at, { id, label: id, params: { voltage, internalResistance } });
+export const AC = (id: string, amplitude: number, frequency: number, phase = 0, internalResistance = 0) =>
+  createComponent('acsource', at, { id, label: id, params: { amplitude, frequency, phase, internalResistance } });
 export const I = (id: string, current: number) =>
   createComponent('isource', at, { id, label: id, params: { current } });
 export const G = (id = 'G') => createComponent('ground', at, { id, label: id });

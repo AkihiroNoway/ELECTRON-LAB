@@ -139,6 +139,40 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     misconception: '電池が常に一定の電流を供給するわけではない。電流は負荷の抵抗によって変わる。',
     relatedWorlds: ['W02'],
   },
+  acsource: {
+    kind: 'acsource',
+    nameJa: '交流電圧源',
+    nameEn: 'AC voltage source',
+    prefix: 'V',
+    category: '電源',
+    terminals: TWO_TERMINALS('p', 'n', '端子1', '端子2'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number', key: 'amplitude', label: '振幅(最大値)', unit: 'V', default: 10, min: 0, max: 1000,
+        slider: { min: 0, max: 20, scale: 'linear', step: 0.5 },
+      },
+      {
+        type: 'number', key: 'frequency', label: '周波数', unit: 'Hz', default: 1000, min: 1e-3, max: 1e9,
+        slider: { min: 10, max: 1e5, scale: 'log' },
+      },
+      {
+        type: 'number', key: 'phase', label: '初期位相', unit: '°', default: 0, min: -360, max: 360,
+        slider: { min: -180, max: 180, scale: 'linear', step: 5 },
+      },
+      {
+        type: 'number', key: 'internalResistance', label: '内部抵抗', unit: 'Ω', default: 0, min: 0, max: 1e6,
+        slider: { min: 0, max: 100, scale: 'linear', step: 1 },
+      },
+    ],
+    principle: '両端の電位差を、正弦波の形で周期的に変える。1周期の平均は0 Vである。',
+    mathModel: 'v = V_m\\sin(2\\pi f t + \\theta) + r\\,i,\\qquad V_{\\mathrm{rms}} = \\frac{V_m}{\\sqrt{2}}',
+    purpose: '交流回路の実験、周波数による応答の違いの測定。',
+    validRange: '振幅0 V～1000 V、1 mHz～1 GHz。回路の寸法が波長より十分小さい範囲。',
+    simplification: '波形のひずみ、最大電流、周波数の揺らぎを無視する。',
+    misconception: '「100 V」は最大値ではなく実効値を指すことが多い。この部品では最大値を設定する。実効値は最大値の約0.707倍である。',
+    relatedWorlds: ['W04'],
+  },
   isource: {
     kind: 'isource',
     nameJa: '直流電流源',
@@ -410,8 +444,8 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
 
 /** 将来の実装候補。操作可能な部品とは別に「未実装」と表示する。 */
 export const PLANNED_COMPONENTS: ReadonlyArray<{ category: string; names: string[]; phase: number }> = [
-  { category: '受動素子', names: ['可変抵抗'], phase: 4 },
-  { category: '信号源', names: ['交流電圧源', 'パルス電圧源'], phase: 4 },
+  { category: '受動素子', names: ['可変抵抗'], phase: 6 },
+  { category: '信号源', names: ['パルス電圧源'], phase: 7 },
   { category: '半導体', names: ['ダイオード', 'トランジスタ', 'MOSFET'], phase: 6 },
   { category: 'アナログ・デジタル', names: ['オペアンプ', '論理ゲート', 'フリップフロップ'], phase: 7 },
   { category: '電気機器', names: ['変圧器', 'DCモーター', '仮想バッテリー'], phase: 9 },

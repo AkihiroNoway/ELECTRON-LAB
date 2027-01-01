@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Chart, type ChartSeries } from '../../components/Chart';
-import { isBlind, type CircuitDocument } from '../../engine/circuit/types';
+import { hasAcSource, isBlind, type CircuitDocument } from '../../engine/circuit/types';
 import { sampleAt, type TransientResult } from '../../engine/transient/simulateTransient';
 import { formatSI, type Unit } from '../../engine/units/si';
 import { dateStamp, downloadText } from '../../utils/download';
@@ -51,13 +51,19 @@ export function ScopePanel({ run }: { run: TransientResult | null }) {
     }));
   }, [run, active, kept, keptChannels, keptLabel]);
 
-  if (!run) return <p className="empty">コンデンサかコイルを配置すると、時間変化の波形を表示します。</p>;
-  if (run.status !== 'ok') return <p className="empty">波形を計算できません。「診断」で原因を確認してください。</p>;
+  if (!run) return <p className="empty">コンデンサ、コイル、交流電源のどれかを配置すると、時間変化の波形を表示します。</p>;
+  if (run.status !== 'ok') {
+    const reason = run.diagnostics.find((d) => d.severity === 'error');
+    return <p className="empty">波形を計算できません。{reason ? `${reason.message}${reason.advice}` : '「診断」で原因を確認してください。'}</p>;
+  }
 
   const now = Math.min(t, run.duration);
   const sample = sampleAt(run, now)!;
   const markSample = mark !== null && mark <= run.duration ? sampleAt(run, mark) : null;
   const energy = isBlind(doc) ? null : energyBalance(doc, run, now);
+
+  const frequencies = doc.components.filter((c) => c.enabled && c.kind === 'acsource').map((c) => c.params.frequency as number);
+  const threePeriods = 3 / Math.min(...frequencies);
 
   const toggle = (key: string) => {
     const keys = active.map((ch) => ch.key);
@@ -98,6 +104,9 @@ export function ScopePanel({ run }: { run: TransientResult | null }) {
           <button type="button" onClick={() => set({ mark: mark === null ? now : null })}>{mark === null ? 'この時刻をAにする' : 'Aを消す'}</button>
           <button type="button" onClick={() => setKept(kept ? null : { run, doc })}>{kept ? '残した波形を消す' : 'この波形を残して比べる'}</button>
           <button type="button" onClick={save} disabled={active.length === 0}>CSVで保存</button>
+          {hasAcSource(doc) && Math.abs(run.duration / threePeriods - 1) > 1e-6 && (
+            <button type="button" onClick={() => useLab.getState().change((d) => ({ ...d, transient: { duration: threePeriods } }))}>3周期分を表示</button>
+          )}
         </div>
         <details>
           <summary>表示する波形({active.length}/{MAX_CHANNELS})</summary>
@@ -140,7 +149,7 @@ export function ScopePanel({ run }: { run: TransientResult | null }) {
           xRange={[0, run.duration]}
           cursor={now}
           mark={mark !== null && mark <= run.duration ? mark : null}
-          onPick={(x) => set({ t: x, playing: false, steady: false })}
+          onPick={(x) => set({ t: x, playing: false, ...(hasAcSource(doc) ? {} : { steady: false }) })}
         />
       ))}
     </div>

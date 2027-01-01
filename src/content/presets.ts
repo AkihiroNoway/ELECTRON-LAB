@@ -330,6 +330,115 @@ export const rlcCircuit = (resistance: number, extra: CircuitComponent[] = [], w
     ],
   ), 3e-3);
 
+/** 正弦波の3周期分の波形を表示する。 */
+const threePeriods = (doc: CircuitDocument, frequency: number): CircuitDocument => ({ ...doc, transient: { duration: 3 / frequency } });
+
+/** 直流電源V1を、交流電源に置き換えた回路。 */
+const alternating = (doc: CircuitDocument, id: string, name: string, amplitude: number, frequency: number): CircuitDocument =>
+  threePeriods({
+    ...doc, id, name,
+    components: doc.components.map((c) =>
+      c.id === 'V1' ? part('acsource', 'V1', c.x, c.y, c.rotation, { params: { amplitude, frequency }, fixed: true, lockedParams: ['phase', 'internalResistance'] }) : c),
+  }, frequency);
+
+export const acOhmCircuit = (amplitude: number, frequency: number, resistance: number): CircuitDocument =>
+  alternating(ohmCircuit(0, resistance), 'ac-ohm', '抵抗に加えた交流', amplitude, frequency);
+export const acRcCircuit = (amplitude: number, frequency: number, resistance: number, capacitance: number): CircuitDocument =>
+  alternating(rcCircuit(0, resistance, capacitance, 1), 'ac-rc', 'RC回路と周波数', amplitude, frequency);
+export const acRlCircuit = (amplitude: number, frequency: number, resistance: number, inductance: number): CircuitDocument =>
+  alternating(rlCircuit(0, resistance, inductance, 1), 'ac-rl', 'RL回路の位相のずれ', amplitude, frequency);
+
+/** コイル、コンデンサ、抵抗の直列回路。出力は抵抗の電圧で、共振周波数の付近だけが大きくなる。 */
+export const resonantCircuit = (
+  frequency: number, resistance: number, capacitance: number, extra: CircuitComponent[] = [], wires: Array<[string, string]> = [],
+): CircuitDocument =>
+  threePeriods(createDocument(
+    'ac-resonance',
+    '直列共振',
+    [
+      part('acsource', 'V1', 120, 240, 90, { params: { amplitude: 10, frequency }, fixed: true, lockedParams: ['amplitude', 'phase', 'internalResistance'] }),
+      part('ammeter', 'A1', 220, 100, 0, { fixed: true }),
+      part('inductor', 'L1', 360, 100, 0, { params: { inductance: 0.01 }, fixed: true, lockedParams: ['inductance', 'windingResistance', 'initialCurrent'] }),
+      part('capacitor', 'C1', 500, 100, 0, { params: { capacitance }, fixed: true, lockedParams: ['initialVoltage'] }),
+      part('resistor', 'R1', 600, 240, 90, { params: { resistance }, fixed: true }),
+      part('port', 'OUT', 660, 200, 0, { params: { name: 'OUT' }, fixed: true }),
+      part('voltmeter', 'VM1', 740, 240, 90, { fixed: true }),
+      part('ground', 'GND1', 120, 400, 0, { fixed: true }),
+      ...extra,
+    ],
+    [
+      ['V1.p', 'A1.p'], ['A1.n', 'L1.a'], ['L1.b', 'C1.a'], ['C1.b', 'R1.a'], ['R1.a', 'OUT.t'], ['OUT.t', 'VM1.p'],
+      ['R1.b', 'VM1.n'], ['V1.n', 'R1.b'], ['V1.n', 'GND1.g'], ...wires,
+    ],
+  ), frequency);
+
+/** 抵抗、コイル、コンデンサの並列回路。 */
+export const parallelResonance = (frequency: number): CircuitDocument =>
+  threePeriods(createDocument(
+    'ac-parallel',
+    '並列共振',
+    [
+      part('acsource', 'V1', 120, 240, 90, { params: { amplitude: 10, frequency } }),
+      part('ammeter', 'A1', 220, 100, 0),
+      part('resistor', 'R1', 320, 240, 90, { params: { resistance: 1000 } }),
+      part('ammeter', 'A2', 460, 160, 90),
+      part('inductor', 'L1', 460, 280, 90, { params: { inductance: 0.01 } }),
+      part('ammeter', 'A3', 600, 160, 90),
+      part('capacitor', 'C1', 600, 280, 90, { params: { capacitance: 1e-6 } }),
+      part('ground', 'GND1', 120, 400, 0),
+    ],
+    [
+      ['V1.p', 'A1.p'], ['A1.n', 'R1.a'], ['R1.a', 'A2.p'], ['A2.p', 'A3.p'], ['A2.n', 'L1.a'], ['A3.n', 'C1.a'],
+      ['V1.n', 'R1.b'], ['R1.b', 'L1.b'], ['L1.b', 'C1.b'], ['V1.n', 'GND1.g'],
+    ],
+  ), frequency);
+
+/** 実効値100 Vの電源と、抵抗とコイルからなる負荷。capacitanceがあれば、負荷と並列にコンデンサを入れる。 */
+export const loadCircuit = (capacitance: number | null, extra: CircuitComponent[] = [], wires: Array<[string, string]> = []): CircuitDocument =>
+  threePeriods(createDocument(
+    'ac-load',
+    '力率の改善',
+    [
+      part('acsource', 'V1', 120, 240, 90, { params: { amplitude: 100 * Math.SQRT2, frequency: 50 }, fixed: true, lockedParams: ['amplitude', 'phase', 'internalResistance'] }),
+      part('ammeter', 'A1', 220, 100, 0, { fixed: true }),
+      part('resistor', 'R1', 340, 180, 90, { params: { resistance: 30 }, fixed: true, lockedParams: ['resistance'] }),
+      part('inductor', 'L1', 340, 300, 90, { params: { inductance: 40 / (100 * Math.PI) }, fixed: true, lockedParams: ['inductance', 'windingResistance', 'initialCurrent'] }),
+      ...(capacitance === null ? [] : [part('capacitor', 'C1', 520, 240, 90, { params: { capacitance }, fixed: true, lockedParams: ['initialVoltage'] })]),
+      part('voltmeter', 'VM1', 760, 240, 90, { fixed: true }),
+      part('ground', 'GND1', 120, 420, 0, { fixed: true }),
+      ...extra,
+    ],
+    [
+      ['V1.p', 'A1.p'], ['A1.n', 'R1.a'], ['R1.b', 'L1.a'], ['V1.n', 'L1.b'], ['V1.n', 'GND1.g'],
+      ...(capacitance === null
+        ? ([['R1.a', 'VM1.p'], ['L1.b', 'VM1.n']] as Array<[string, string]>)
+        : ([['R1.a', 'C1.a'], ['C1.a', 'VM1.p'], ['L1.b', 'C1.b'], ['C1.b', 'VM1.n']] as Array<[string, string]>)),
+      ...wires,
+    ],
+  ), 50);
+
+/** 位相が120°ずつ異なる3つの電源と、星形につないだ同じ大きさの負荷。A0は中性線の電流を測る。 */
+const threePhase = threePeriods(createDocument(
+  'three-phase',
+  '三相交流',
+  [
+    ...[0, -120, 120].flatMap((phase, k) => {
+      const y = 100 + 120 * k;
+      return [
+        part('acsource', `V${k + 1}`, 260, y, 180, { params: { amplitude: 100 * Math.SQRT2, frequency: 50, phase } }),
+        part('ammeter', `A${k + 1}`, 400, y, 0),
+        part('resistor', `R${k + 1}`, 540, y, 0, { params: { resistance: 100 } }),
+      ];
+    }),
+    part('ammeter', 'A0', 400, 440, 180),
+    part('ground', 'GND1', 160, 480, 0),
+  ],
+  [
+    ...[1, 2, 3].flatMap((k): Array<[string, string]> => [[`V${k}.p`, `A${k}.p`], [`A${k}.n`, `R${k}.a`]]),
+    ['V1.n', 'V2.n'], ['V2.n', 'V3.n'], ['V3.n', 'GND1.g'], ['R1.b', 'R2.b'], ['R2.b', 'R3.b'], ['R3.b', 'A0.p'], ['A0.n', 'GND1.g'],
+  ],
+), 50);
+
 export interface Preset {
   id: string;
   title: string;
@@ -358,6 +467,13 @@ export const PRESETS: Preset[] = [
   { id: 'rl', title: 'コイルの電流の立ち上がり', description: '電流がゆっくり増える様子を見る。', circuit: unlock(rlCircuit(5, 100, 0.01, 5e-4)) },
   { id: 'rl-switch', title: 'スイッチを開いたコイル', description: '電流を急に減らしたときの高い電圧を調べる。', circuit: unlock(coilSwitchCircuit(1000)) },
   { id: 'rlc', title: 'RLC回路の振動', description: '抵抗を変えて、振動の収まり方を比べる。', circuit: unlock(rlcCircuit(20)) },
+  { id: 'ac-ohm', title: '抵抗に加えた交流', description: '最大値と実効値、電力の変化を見る。', circuit: unlock(acOhmCircuit(10, 50, 100)) },
+  { id: 'ac-rc', title: 'RC回路と周波数', description: '周波数を変えて、出力の大きさと位相を測る。', circuit: unlock(acRcCircuit(10, 1000, 1000, 1e-7)) },
+  { id: 'ac-rl', title: 'RL回路の位相のずれ', description: '電流が電圧より遅れる様子を、フェーザ図で見る。', circuit: unlock(acRlCircuit(10, 1000, 300, 0.06366)) },
+  { id: 'ac-resonance', title: '直列共振', description: '周波数を掃引して、電流が最大になる点を探す。', circuit: unlock(resonantCircuit(1000, 50, 1e-6)) },
+  { id: 'ac-parallel', title: '並列共振', description: '電源の電流が最小になる周波数を探す。', circuit: parallelResonance(1000) },
+  { id: 'ac-load', title: '力率の改善', description: 'コンデンサを並列に入れて、電源の電流を減らす。', circuit: unlock(loadCircuit(1e-5)) },
+  { id: 'three-phase', title: '三相交流', description: '3つの電流の合計が0になることを確かめる。', circuit: threePhase },
   { id: 'bridge', title: 'ブリッジ回路', description: '平衡条件と中央の電流を調べる。', circuit: bridgeCircuit },
   { id: 'bench', title: '合成抵抗の測定', description: '抵抗を追加してA-B間の抵抗を測る。', circuit: unlock(resistanceBench()) },
 ];

@@ -1,9 +1,10 @@
 import type { Check, Quantity, Question, StepOf } from '../content/schema';
 import { compileCircuit } from '../engine/circuit/netlist';
-import { isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
+import { acPowerOf, finalCircuit, phaseOf, simulateAc, simulateSteady, type AcResult } from '../engine/ac/simulateAc';
+import { hasAcSource, isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
 import { equivalentResistance } from '../engine/dc/equivalent';
-import { simulateDc } from '../engine/dc/simulate';
 import { crossingTime, sampleAt, simulateTransient, type TransientResult, type TransientSample } from '../engine/transient/simulateTransient';
+import { magnitude, scale } from '../engine/solver/complex';
 import { formatSI, type Unit } from '../engine/units/si';
 
 export interface Override {
@@ -42,6 +43,15 @@ export function transientOf(doc: CircuitDocument): TransientResult {
   let run = transientCache.get(doc);
   if (!run) transientCache.set(doc, (run = simulateTransient(doc)));
   return run;
+}
+
+const acCache = new WeakMap<CircuitDocument, AcResult>();
+
+/** 交流の定常状態のフェーザ。 */
+export function acOf(doc: CircuitDocument): AcResult {
+  let ac = acCache.get(doc);
+  if (!ac) acCache.set(doc, (ac = simulateAc(finalCircuit(doc))));
+  return ac;
 }
 
 const waveform = (run: TransientResult, read: (s: TransientSample) => number | null | undefined) =>
@@ -86,7 +96,37 @@ export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: 
       const wave = waveform(run, (s) => s.elements[q.component]?.i);
       return q.kind === 'currentReaches' ? crossingTime(wave, q.level) : highest(wave.map((p) => Math.abs(p.y)));
     }
+    case 'voltagePhase': {
+      const ac = acOf(doc);
+      return phaseOf(ac, ac.tones[0]?.elements[q.component]?.v ?? null, 'v');
+    }
+    case 'currentPhase': {
+      const ac = acOf(doc);
+      const i = ac.tones[0]?.elements[q.component]?.i;
+      return i ? phaseOf(ac, isSource(doc, q.component) ? scale(i, -1) : i, 'i') : null;
+    }
+    case 'portPhase':
+    case 'portGain': {
+      const ac = acOf(doc);
+      const node = namedNode(doc, ac.terminalNode, q.port);
+      const [tone] = ac.tones;
+      const x = node === null ? null : (tone?.nodes[node] ?? null);
+      if (q.kind === 'portPhase') return phaseOf(ac, x, 'v');
+      const input = ac.reference === null ? null : tone?.elements[ac.reference]?.v;
+      if (ac.tones.length !== 1 || !x || !input || magnitude(x) === 0 || magnitude(input) === 0) return null;
+      return 20 * Math.log10(magnitude(x) / magnitude(input));
+    }
+    case 'reactivePower': {
+      const reactive = acPowerOf(acOf(doc), q.component)?.reactive;
+      return isSource(doc, q.component) ? negate(reactive) : (reactive ?? null);
+    }
+    case 'apparentPower':
+      return acPowerOf(acOf(doc), q.component)?.apparent ?? null;
+    case 'powerFactor':
+      return acPowerOf(acOf(doc), q.component)?.factor ?? null;
     case 'sourceCurrent':
+      // 実効値には向きがない。
+      if (hasAcSource(doc)) return sim.elements[q.component]?.i ?? null;
       return negate(sim.elements[q.component]?.i);
     case 'sourcePower':
       return negate(sim.elements[q.component]?.p);
@@ -98,6 +138,9 @@ export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: 
       return sim.elements[q.component]?.p ?? null;
   }
 }
+
+const isSource = (doc: CircuitDocument, id: string): boolean =>
+  doc.components.some((c) => c.id === id && ['vsource', 'isource', 'acsource'].includes(c.kind));
 
 /** 電源は、受動符号規約の符号を反転して「供給」を正で表す。 */
 const negate = (value: number | null | undefined): number | null =>
@@ -169,8 +212,8 @@ function runCheck(check: Check, doc: CircuitDocument, sim: SimulationResult): Ch
 export function evaluateDesign(step: StepOf<'design'>, doc: CircuitDocument): DesignResult {
   const conditions = step.conditions.map((condition) => {
     const tested = applyOverrides(doc, condition.overrides);
-    const sim = simulateDc(tested);
-    const error = (isDynamic(tested) ? transientOf(tested) : sim).diagnostics.find((d) => d.severity === 'error');
+    const sim = simulateSteady(tested);
+    const error = (isDynamic(tested) && !hasAcSource(tested) ? transientOf(tested) : sim).diagnostics.find((d) => d.severity === 'error');
     // 配線前の抵抗だけの課題では、未配線を回路の異常ではなく未完成として扱う。
     const circuitError = error ? `${error.message} ${error.advice}` : null;
     return {
@@ -179,7 +222,7 @@ export function evaluateDesign(step: StepOf<'design'>, doc: CircuitDocument): De
       checks: condition.checks.map((check) => runCheck(check, tested, sim)),
     };
   });
-  const sim = simulateDc(doc);
+  const sim = simulateSteady(doc);
   return {
     passed: conditions.every((c) => c.circuitError === null && c.checks.every((r) => r.passed)),
     conditions,
@@ -196,7 +239,8 @@ export interface MeasurementRow {
   stepId: string | null;
   /** "V1.voltage"の形式をキーとする実験条件。 */
   params: Record<string, number | boolean>;
-  readings: Record<string, { label: string; kind: string; v: number | null; i: number | null; p: number | null }>;
+  /** 実効値の記録(params['t.rms']がtrue)では、phaseに基準の電源から見た位相[°]を持つ。 */
+  readings: Record<string, { label: string; kind: string; v: number | null; i: number | null; p: number | null; phase?: number | null | undefined }>;
   ohms: Record<string, number | null>;
 }
 
@@ -273,7 +317,7 @@ export function evaluateAnswer(q: Question, value: number): AnswerResult {
 export function simulateQuestion(q: Question): number | null {
   if (!q.simulate) return null;
   const doc = applyOverrides(q.simulate.circuit, q.simulate.overrides);
-  return measureQuantity(doc, simulateDc(doc), q.simulate.quantity);
+  return measureQuantity(doc, simulateSteady(doc), q.simulate.quantity);
 }
 
 /**
@@ -289,10 +333,13 @@ export function createRow(
   sim: SimulationResult,
   /** 時間変化のある回路で、記録した時刻[s]。 */
   time: number | null = null,
+  /** 交流の定常状態を実効値で記録するときの、フェーザ。 */
+  ac: AcResult | null = null,
 ): MeasurementRow {
   const row: MeasurementRow = { id, at, context, stepId, params: {}, readings: {}, ohms: {} };
   const blind = isBlind(doc);
   if (time !== null) row.params['t.time'] = time;
+  if (ac) row.params['t.rms'] = true;
   for (const c of doc.components) {
     if (!c.enabled) continue;
     if (!c.hidden) for (const [key, value] of Object.entries(c.params)) {
@@ -300,6 +347,10 @@ export function createRow(
     }
     const state = sim.elements[c.id];
     if (state && (!blind || METER_KINDS.includes(c.kind))) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
+    const phasor = ac?.tones[0]?.elements[c.id];
+    if (ac && phasor && row.readings[c.label] && ['ammeter', 'voltmeter'].includes(c.kind)) {
+      row.readings[c.label]!.phase = c.kind === 'ammeter' ? phaseOf(ac, phasor.i, 'i') : phaseOf(ac, phasor.v, 'v');
+    }
     const ohm = sim.ohmReadings[c.id];
     if (ohm) row.ohms[c.label] = ohm.status === 'value' ? ohm.ohms : null;
   }

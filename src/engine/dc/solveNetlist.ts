@@ -23,9 +23,9 @@ export type LinearNetlist = Omit<StaticNetlist, 'elements'> & { elements: NetEle
 type Branch = Extract<NetElement, { type: 'V' }>;
 
 /** 条件数 * 計算機イプシロンが、結果に含まれ得る相対誤差の目安になる。 */
-const WARN_RELATIVE_ERROR = 1e-6;
-const REJECT_RELATIVE_ERROR = 1e-2;
-const REJECT_RESIDUAL = 1e-6;
+export const WARN_RELATIVE_ERROR = 1e-6;
+export const REJECT_RELATIVE_ERROR = 1e-2;
+export const REJECT_RESIDUAL = 1e-6;
 
 /** 修正節点解析(MNA)で直流動作点を求める。 */
 export function solveNetlist(netlist: LinearNetlist): NetSolution {
@@ -160,7 +160,7 @@ export function solveNetlist(netlist: LinearNetlist): NetSolution {
   return { status: 'ok', diagnostics, nodeVoltages, elements: states, islandOf, localVoltages: [...localVoltage], quality };
 }
 
-function findIslands(nodeCount: number, elements: NetElement[]): number[] {
+export function findIslands(nodeCount: number, elements: NetElement[]): number[] {
   const island = Array.from({ length: nodeCount }, (_, i) => i);
   const find = (i: number): number => {
     while (island[i] !== i) {
@@ -176,7 +176,7 @@ function findIslands(nodeCount: number, elements: NetElement[]): number[] {
 }
 
 /** 抵抗を含まない電圧枝だけの閉路を探し、短絡・矛盾・不定を区別する。 */
-function checkVoltageLoops(nodeCount: number, elements: NetElement[]): Diagnostic[] {
+export function checkVoltageLoops(nodeCount: number, elements: NetElement[]): Diagnostic[] {
   const adjacency: Array<Array<{ to: number; drop: number; element: Branch }>> = Array.from(
     { length: nodeCount },
     () => [],
@@ -252,7 +252,7 @@ function findPath(
 }
 
 /** 理想電流源の電流に戻り道があるかを調べる。 */
-function checkCurrentSources(elements: NetElement[], islandOf: number[]): Diagnostic[] {
+export function checkCurrentSources(elements: NetElement[], islandOf: number[]): Diagnostic[] {
   return elements
     .filter((e) => e.type === 'I' && e.current !== 0 && islandOf[e.n1] !== islandOf[e.n2])
     .map((e) => ({

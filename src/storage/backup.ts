@@ -29,6 +29,8 @@ const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string
   1: (raw) => ({ ...raw, version: 2 }),
   // 版3でスイッチに増えた項目を、「切り替えない」として補う。
   2: (raw) => ({ ...addSwitchSchedules(raw), version: 3 }),
+  // 版4は項目の追加だけである。
+  3: (raw) => ({ ...raw, version: 4 }),
 };
 
 export type ParseBackupResult = { ok: true; backup: Backup } | { ok: false; error: string };

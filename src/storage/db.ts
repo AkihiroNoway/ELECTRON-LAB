@@ -33,6 +33,8 @@ export class LabDatabase extends Dexie {
         });
       }
     });
+    // 版4は部品の種類と、測定記録の省略できる項目が増えただけである。
+    this.version(4);
   }
 }
 

@@ -15,7 +15,7 @@ export function prepare(doc: CircuitDocument): { netlist: Netlist; diagnostics: 
   const { netlist, diagnostics } = compileCircuit(doc);
   const all: Diagnostic[] = [...diagnostics];
   const kindOf = new Map(doc.components.map((c) => [c.id, c.kind]));
-  const sourceIds = new Set(netlist.elements.map((e) => e.id).filter((id) => ['vsource', 'isource'].includes(kindOf.get(id) ?? '')));
+  const sourceIds = new Set(netlist.elements.map((e) => e.id).filter((id) => ['vsource', 'isource', 'acsource'].includes(kindOf.get(id) ?? '')));
 
   if (netlist.elements.length === 0) {
     if (!all.some((d) => d.severity === 'error')) {

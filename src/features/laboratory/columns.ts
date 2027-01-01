@@ -13,10 +13,15 @@ const CONDITION_KEYS: Record<string, { name: string; unit: Unit }> = {
   voltage: { name: '電圧設定', unit: 'V' },
   current: { name: '電流設定', unit: 'A' },
   time: { name: '時刻', unit: 's' },
+  frequency: { name: '周波数', unit: 'Hz' },
+  amplitude: { name: '振幅', unit: 'V' },
   capacitance: { name: '静電容量', unit: 'F' },
   inductance: { name: 'インダクタンス', unit: 'H' },
   resistance: { name: '抵抗値', unit: 'Ω' },
 };
+
+/** 交流の定常状態を、実効値で記録した行か。 */
+export const isEffective = (row: MeasurementRow): boolean => row.params['t.rms'] === true;
 
 /** 記録に含まれる部品から、表とグラフで使う列を決める。 */
 export function buildColumns(rows: MeasurementRow[]): Column[] {
@@ -34,9 +39,14 @@ export function buildColumns(rows: MeasurementRow[]): Column[] {
         get: (r) => (typeof r.params[key] === 'number' ? (r.params[key] as number) : null),
       });
     }
+    // 瞬時値と実効値は意味が違うため、別の列に分ける。
+    const rms = isEffective(row);
+    const mark = rms ? '(実効値)' : '';
     for (const { label, kind } of Object.values(row.readings)) {
-      if (kind === 'ammeter') add({ key: `i:${label}`, label: `${label} 電流`, unit: 'A', role: 'reading', get: (r) => r.readings[label]?.i ?? null });
-      if (kind === 'voltmeter') add({ key: `v:${label}`, label: `${label} 電圧`, unit: 'V', role: 'reading', get: (r) => r.readings[label]?.v ?? null });
+      const same = (r: MeasurementRow) => isEffective(r) === rms;
+      if (kind === 'ammeter') add({ key: `${rms ? 'I' : 'i'}:${label}`, label: `${label} 電流${mark}`, unit: 'A', role: 'reading', get: (r) => (same(r) ? (r.readings[label]?.i ?? null) : null) });
+      if (kind === 'voltmeter') add({ key: `${rms ? 'V' : 'v'}:${label}`, label: `${label} 電圧${mark}`, unit: 'V', role: 'reading', get: (r) => (same(r) ? (r.readings[label]?.v ?? null) : null) });
+      if (rms && (kind === 'ammeter' || kind === 'voltmeter')) add({ key: `a:${label}`, label: `${label} 位相`, unit: '°', role: 'reading', get: (r) => r.readings[label]?.phase ?? null });
       if (kind === 'resistor') add({ key: `p:${label}`, label: `${label} 消費電力`, unit: 'W', role: 'reading', get: (r) => r.readings[label]?.p ?? null });
     }
     for (const label of Object.keys(row.ohms)) {
@@ -75,14 +85,17 @@ export function toCsv(rows: MeasurementRow[]): string {
   const paramKeys = [...new Set(rows.flatMap((r) => Object.keys(r.params)))];
   const labels = [...new Set(rows.flatMap((r) => Object.keys(r.readings)))];
   const ohmLabels = [...new Set(rows.flatMap((r) => Object.keys(r.ohms)))];
+  const phased = labels.filter((l) => rows.some((r) => r.readings[l]?.phase !== undefined));
   const header = [
     '記録日時', '実験', ...paramKeys,
     ...labels.flatMap((l) => [`${l}.v[V]`, `${l}.i[A]`, `${l}.p[W]`]),
+    ...phased.map((l) => `${l}.phase[°]`),
     ...ohmLabels.map((l) => `${l}.R[Ω]`),
   ];
   const lines = rows.map((r) => [
     new Date(r.at).toISOString(), r.context, ...paramKeys.map((k) => r.params[k]),
     ...labels.flatMap((l) => [r.readings[l]?.v, r.readings[l]?.i, r.readings[l]?.p]),
+    ...phased.map((l) => r.readings[l]?.phase),
     ...ohmLabels.map((l) => r.ohms[l]),
   ]);
   return tableCsv([header, ...lines]);

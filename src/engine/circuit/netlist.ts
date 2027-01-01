@@ -2,10 +2,19 @@ import { COMPONENT_LIBRARY, numParam, validateParam } from './library';
 import { UnionFind } from './unionFind';
 import { terminalKey, type CircuitComponent, type CircuitDocument, type Diagnostic } from './types';
 
+/** 正弦波 amplitude * sin(2π * frequency * t + phase)。phaseはラジアン。 */
+export interface SineWave {
+  amplitude: number;
+  frequency: number;
+  phase: number;
+}
+
+export const waveAt = (w: SineWave, t: number): number => w.amplitude * Math.sin(2 * Math.PI * w.frequency * t + w.phase);
+
 /**
  * 解析用の素子。n1が第1端子、n2が第2端子。
  * - G: コンダクタンスとしてスタンプする抵抗
- * - V: 電流未知数を持つ枝。v1 - v2 = emf + rs * i
+ * - V: 電流未知数を持つ枝。v1 - v2 = emf + rs * i。waveがあれば交流電源で、emfは時刻とともに変わる
  * - I: 独立電流源。第1端子へ流れ込む電流がcurrent
  * - D: 定電圧降下モデルのLED。導通時は v1 - v2 = vf + rd * i (i >= 0)、非導通時は i = 0 (v1 - v2 <= vf)
  * - C: コンデンサ。電流は C dv/dt。voltageは時刻0の電圧
@@ -14,7 +23,7 @@ import { terminalKey, type CircuitComponent, type CircuitDocument, type Diagnost
  */
 export type NetElement =
   | { id: string; type: 'G'; n1: number; n2: number; resistance: number }
-  | { id: string; type: 'V'; n1: number; n2: number; emf: number; rs: number }
+  | { id: string; type: 'V'; n1: number; n2: number; emf: number; rs: number; wave?: SineWave }
   | { id: string; type: 'I'; n1: number; n2: number; current: number }
   | { id: string; type: 'D'; n1: number; n2: number; vf: number; rd: number }
   | { id: string; type: 'C'; n1: number; n2: number; capacitance: number; voltage: number }
@@ -192,6 +201,11 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
           rs: numParam(c, 'internalResistance'),
         });
         break;
+      case 'acsource': {
+        const wave = { amplitude: numParam(c, 'amplitude'), frequency: numParam(c, 'frequency'), phase: (numParam(c, 'phase') * Math.PI) / 180 };
+        elements.push({ id: c.id, type: 'V', n1, n2, emf: waveAt(wave, 0), rs: numParam(c, 'internalResistance'), wave });
+        break;
+      }
       case 'isource':
         elements.push({ id: c.id, type: 'I', n1, n2, current: -numParam(c, 'current') });
         break;
@@ -229,12 +243,13 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
   return { netlist: { nodeCount: nodeOfRoot.size, ground, elements, terminalNode }, diagnostics };
 }
 
-/** 直流の定常状態。コンデンサは電流が流れない枝、コイルは巻線抵抗だけの枝になる。 */
+/** 直流の定常状態。コンデンサは電流が流れない枝、コイルは巻線抵抗だけの枝、交流電源は平均値の0 Vになる。 */
 export const steadyState = (netlist: Netlist): StaticNetlist => ({
   ...netlist,
   elements: netlist.elements.map((e): StaticElement => {
     if (e.type === 'C') return { id: e.id, type: 'OPEN', n1: e.n1, n2: e.n2 };
     if (e.type === 'L') return { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: 0, rs: e.rs };
+    if (e.type === 'V' && e.wave) return { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: 0, rs: e.rs };
     return e;
   }),
 });

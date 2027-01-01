@@ -29,6 +29,15 @@ export function ComponentSymbol({ component: c }: { component: Pick<CircuitCompo
           <path d="M11 0H-10M-4 -5L-11 0L-4 5" />
         </>
       );
+    case 'acsource':
+      return (
+        <>
+          <path d="M-40 0H-18M18 0H40" />
+          <circle r={18} className="fill-surface" />
+          <path transform={upright} d="M-11 0C-8 -11 -3 -11 0 0S8 11 11 0" fill="none" />
+          <text transform={`translate(-28 -9) ${upright}`} className="polarity">+</text>
+        </>
+      );
     case 'switch':
       return (
         <>

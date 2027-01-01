@@ -3,7 +3,7 @@
  * 接頭語の付与と丸めは表示の直前だけで行う。
  */
 
-export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | '';
+export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | 'Hz' | 'var' | 'VA' | '°' | 'dB' | '';
 
 const PREFIX_FACTORS: Record<string, number> = {
   p: 1e-12,
@@ -29,7 +29,17 @@ const DISPLAY_PREFIXES: ReadonlyArray<readonly [number, string]> = [
   [1e-12, 'p'],
 ];
 
+/** 接頭語を付けない単位。 */
+const PLAIN_UNITS: ReadonlySet<Unit> = new Set<Unit>(['°', 'dB']);
+
 const UNIT_ALIASES: Record<string, Unit> = {
+  // 「VA」を「A」と読み違えないよう、長い単位を先に置く。
+  VA: 'VA',
+  var: 'var',
+  Hz: 'Hz',
+  dB: 'dB',
+  '°': '°',
+  度: '°',
   V: 'V',
   A: 'A',
   W: 'W',
@@ -96,6 +106,7 @@ const DISPLAY_ZERO = 1e-13;
 export function formatSI(value: number | null | undefined, unit: Unit, digits = 4): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '測定不能';
   const suffix = (prefix: string) => (unit === '' && prefix === '' ? '' : ` ${prefix}${unit}`);
+  if (PLAIN_UNITS.has(unit)) return `${Number(Math.abs(value) < 1e-9 ? 0 : value.toPrecision(digits))} ${unit}`;
   if (Math.abs(value) < DISPLAY_ZERO) return `0${suffix('')}`;
 
   const rounded = Number(value.toPrecision(digits));

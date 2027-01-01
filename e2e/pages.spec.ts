@@ -3,9 +3,9 @@ import { expect, test } from './helpers';
 test('カリキュラム全体を表示し、実装済みと未実装を区別する', async ({ page }) => {
   await page.goto('/#/curriculum');
   await expect(page.locator('.world-map .node')).toHaveCount(20);
-  await expect(page.locator('.world-map .node.available')).toHaveCount(4);
-  await page.getByRole('link', { name: /W04 交流回路、未実装/ }).click();
-  await expect(page.getByText('未実装(Phase 4予定)', { exact: true })).toBeVisible();
+  await expect(page.locator('.world-map .node.available')).toHaveCount(5);
+  await page.getByRole('link', { name: /W05 [^、]+、未実装/ }).click();
+  await expect(page.getByText('未実装(Phase 5予定)', { exact: true })).toBeVisible();
 });
 
 test('誤概念の学習を、予想から再確認まで進められる', async ({ page }) => {
@@ -18,7 +18,7 @@ test('誤概念の学習を、予想から再確認まで進められる', async
   await expect(page.locator('[data-component="A2"] .reading')).toHaveText('2.5 mA');
 });
 
-const PAGES = ['', 'curriculum', 'lab/preset/bridge', 'mission/M004', 'mission/M008', 'mission/M012', 'lab/preset/rlc', 'review', 'reference', 'records'];
+const PAGES = ['', 'curriculum', 'lab/preset/bridge', 'mission/M004', 'mission/M008', 'mission/M012', 'lab/preset/rlc', 'mission/M014', 'lab/preset/three-phase', 'review', 'reference', 'records'];
 for (const size of ['small', 'medium', 'large'] as const) {
   test(`文字の大きさ ${size} でも横にはみ出さない`, async ({ page }) => {
     await page.goto('/#/');

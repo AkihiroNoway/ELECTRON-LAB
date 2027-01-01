@@ -3,7 +3,9 @@ import { PRESETS } from '../../src/content/presets';
 import { simulateDc as simulate } from '../../src/engine/dc/simulate';
 import { computeWireCurrents } from '../../src/engine/circuit/wireCurrents';
 import { COMPONENT_LIBRARY } from '../../src/engine/circuit/library';
-import { terminalKey } from '../../src/engine/circuit/types';
+import { settledWaveform, simulateAc } from '../../src/engine/ac/simulateAc';
+import { snapshot } from '../../src/engine/transient/simulateTransient';
+import { hasAcSource, terminalKey } from '../../src/engine/circuit/types';
 import { emptyDocument, useLab } from '../../src/features/laboratory/store';
 import { junctionDots, rotate, routeWires, terminalPosition } from '../../src/features/laboratory/geometry';
 
@@ -123,7 +125,9 @@ describe('配線の描画', () => {
 
   it.each(PRESETS.map((p) => [p.id, p] as const))('%s: 導線の電流は各端子で部品の電流とつり合う', (_, preset) => {
     const doc = preset.circuit;
-    const sim = simulate(doc);
+    // 実効値は足し算できないため、交流は1周期の途中の瞬時値で調べる。
+    const sim = hasAcSource(doc) ? snapshot(settledWaveform(simulateAc(doc), 0.01), doc, 0.00337) : simulate(doc);
+    expect(sim.status).toBe('ok');
     const currents = computeWireCurrents(doc, sim);
     const leaving = (key: string) =>
       doc.wires.reduce((sum, w) => {

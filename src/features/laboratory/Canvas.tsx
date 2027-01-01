@@ -42,13 +42,17 @@ const FLOW_LEVELS = 8;
 
 interface CanvasProps {
   sim: SimulationResult | null;
+  /** 流れの表示に使う状態。省略するとsimを使う。 */
+  flow?: SimulationResult | null;
+  /** simの電圧と電流が実効値か。 */
+  effective?: boolean;
   /** 時間変化の計算結果。流れの速さの基準を、計算した時間全体の最大電流にするために使う。 */
   run?: TransientResult | null;
   /** スイッチの状態を、表示している時刻に合わせた回路。 */
   shownDoc?: CircuitDocument;
 }
 
-export function Canvas({ sim, run = null, shownDoc }: CanvasProps) {
+export function Canvas({ sim, flow = sim, effective = false, run = null, shownDoc }: CanvasProps) {
   const doc = useLab((s) => s.doc);
   const selection = useLab((s) => s.selection);
   const selectedWire = useLab((s) => s.selectedWire);
@@ -119,17 +123,17 @@ export function Canvas({ sim, run = null, shownDoc }: CanvasProps) {
   const routes = useMemo(() => routeWires(doc, netOf), [doc, netOf]);
   const dots = useMemo(() => junctionDots(routes, doc, netOf), [routes, doc, netOf]);
   const flows = useMemo<FlowSegment[]>(() => {
-    if (!sim || sim.status !== 'ok' || blind || settings.flow === 'none') return [];
-    const segments = flowSegments(routes, computeWireCurrents(doc, sim));
+    if (!flow || flow.status !== 'ok' || blind || settings.flow === 'none') return [];
+    const segments = flowSegments(routes, computeWireCurrents(doc, flow));
     for (const c of doc.components) {
       const terminals = COMPONENT_LIBRARY[c.kind].terminals;
-      const i = sim.elements[c.id]?.i;
+      const i = flow.elements[c.id]?.i;
       if (terminals.length === 2 && i) {
         segments.push({ from: terminalPosition(c, terminals[0]!.id), to: terminalPosition(c, terminals[1]!.id), current: i });
       }
     }
     return segments.filter((s) => Math.abs(s.current) > VISIBLE_CURRENT);
-  }, [doc, sim, routes, settings.flow, blind]);
+  }, [doc, flow, routes, settings.flow, blind]);
   const peak = useMemo(
     () => (run?.samples ?? []).reduce((max, s) => Object.values(s.elements).reduce((m, e) => Math.max(m, Math.abs(e.i ?? 0)), max), 0),
     [run],
@@ -344,6 +348,7 @@ export function Canvas({ sim, run = null, shownDoc }: CanvasProps) {
               component={c}
               sim={sim}
               blind={blind}
+              effective={effective}
               switchNote={run ? scheduleNote(doc, c.id) : null}
               selected={selection.includes(c.id)}
               problem={problemIds.has(c.id)}
@@ -351,7 +356,7 @@ export function Canvas({ sim, run = null, shownDoc }: CanvasProps) {
             />
           ))}
 
-          {settings.showPotential && !blind && sim?.status === 'ok' && <Potentials doc={doc} sim={sim} />}
+          {settings.showPotential && !blind && sim?.status === 'ok' && <Potentials doc={doc} sim={sim} effective={effective} />}
 
           {doc.components.flatMap((c) =>
             COMPONENT_LIBRARY[c.kind].terminals.map((t) => {
@@ -428,7 +433,10 @@ function scheduleNote(doc: CircuitDocument, id: string): string | null {
   return `${formatSI(c.params.switchTime as number, 's')}で${c.params.closed ? '開く' : '閉じる'}`;
 }
 
-function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | null {
+/** 実効値であることを、値の後に示す。 */
+const withRms = (text: string, effective: boolean): string => (effective && /\d/.test(text) ? `${text} rms` : text);
+
+function mainValue(c: CircuitComponent, sim: SimulationResult | null, effective: boolean): string | null {
   const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
   if (c.hidden) return '値は不明';
   switch (c.kind) {
@@ -437,6 +445,10 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
     case 'vsource': {
       const r = c.params.internalResistance as number;
       return `${formatSI(c.params.voltage as number, 'V')}${r > 0 ? `、内部${formatSI(r, 'Ω')}` : ''}`;
+    }
+    case 'acsource': {
+      const r = c.params.internalResistance as number;
+      return `${formatSI(c.params.amplitude as number, 'V')}、${formatSI(c.params.frequency as number, 'Hz')}${r > 0 ? `、内部${formatSI(r, 'Ω')}` : ''}`;
     }
     case 'isource':
       return formatSI(c.params.current as number, 'A');
@@ -451,9 +463,9 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
       return `${formatSI(c.params.inductance as number, 'H')}${r > 0 ? `、巻線${formatSI(r, 'Ω')}` : ''}`;
     }
     case 'ammeter':
-      return state ? formatSI(state.i, 'A') : '--';
+      return state ? withRms(formatSI(state.i, 'A'), effective) : '--';
     case 'voltmeter':
-      return state ? formatSI(state.v, 'V') : '--';
+      return state ? withRms(formatSI(state.v, 'V'), effective) : '--';
     case 'ohmmeter': {
       const r = sim?.status === 'ok' ? sim.ohmReadings[c.id] : undefined;
       if (!r) return '--';
@@ -466,10 +478,11 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null): string | 
   }
 }
 
-function ComponentView({ component: c, sim, blind, switchNote, selected, problem, onPointerDown }: {
+function ComponentView({ component: c, sim, blind, effective, switchNote, selected, problem, onPointerDown }: {
   component: CircuitComponent;
   sim: SimulationResult | null;
   blind: boolean;
+  effective: boolean;
   /** 途中で切り替えるスイッチの、時刻と切替え後の状態。 */
   switchNote: string | null;
   selected: boolean;
@@ -484,13 +497,13 @@ function ComponentView({ component: c, sim, blind, switchNote, selected, problem
   const vertical = c.rotation === 90 || c.rotation === 270;
   const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
 
-  const value = mainValue(c, sim);
+  const value = mainValue(c, sim, effective);
   const extra: string[] = [];
   if (switchNote) extra.push(switchNote);
   if (state && twoTerminal && !isMeter && !blind) {
     const values: string[] = [];
-    if (showVoltage) values.push(formatSI(state.v, 'V'));
-    if (showCurrent) values.push(formatSI(state.i, 'A'));
+    if (showVoltage) values.push(withRms(formatSI(state.v, 'V'), effective));
+    if (showCurrent) values.push(withRms(formatSI(state.i, 'A'), effective));
     if (values.length > 0) extra.push(values.join('、'));
     if (showPower) {
       const p = state.p;
@@ -541,7 +554,7 @@ function ComponentView({ component: c, sim, blind, switchNote, selected, problem
 }
 
 /** 節点ごとに1か所だけ電位を表示する。 */
-function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult }) {
+function Potentials({ doc, sim, effective }: { doc: CircuitDocument; sim: SimulationResult; effective: boolean }) {
   const chosen = new Map<number, Point & { toRight: boolean; margin: number }>();
   for (const c of doc.components) {
     if (c.kind === 'junction') continue;
@@ -567,7 +580,7 @@ function Potentials({ doc, sim }: { doc: CircuitDocument; sim: SimulationResult 
   return (
     <g className="potentials">
       {[...chosen].map(([node, p]) => {
-        const text = formatSI(sim.nodeVoltages[node], 'V');
+        const text = withRms(formatSI(sim.nodeVoltages[node], 'V'), effective);
         const width = text.length * 7 + 10;
         return (
           <g key={node} transform={`translate(${p.toRight ? p.x + p.margin : p.x - width - p.margin} ${p.y - 22})`}>

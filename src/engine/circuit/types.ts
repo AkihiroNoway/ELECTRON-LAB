@@ -7,6 +7,7 @@ export type ComponentKind =
   | 'resistor'
   | 'vsource'
   | 'isource'
+  | 'acsource'
   | 'switch'
   | 'led'
   | 'capacitor'
@@ -94,7 +95,9 @@ export type DiagnosticCode =
   | 'CAPACITOR_JUMP'
   | 'INDUCTOR_JUMP'
   | 'TOO_MANY_STEPS'
-  | 'SWITCH_NOT_OPERATED';
+  | 'SWITCH_NOT_OPERATED'
+  | 'AC_NONLINEAR'
+  | 'AC_RESONANCE';
 
 export interface Diagnostic {
   code: DiagnosticCode;
@@ -148,9 +151,12 @@ export interface SimulationResult {
  */
 export const isBlind = (doc: CircuitDocument): boolean => doc.components.some((c) => c.hidden || c.fault);
 
-/** コンデンサかコイルを含み、値が時間とともに変わる回路か。 */
+/** 交流電源を含む回路か。 */
+export const hasAcSource = (doc: CircuitDocument): boolean => doc.components.some((c) => c.enabled && c.kind === 'acsource');
+
+/** コンデンサ、コイル、交流電源のどれかを含み、値が時間とともに変わる回路か。 */
 export const isDynamic = (doc: CircuitDocument): boolean =>
-  doc.components.some((c) => c.enabled && (c.kind === 'capacitor' || c.kind === 'inductor'));
+  hasAcSource(doc) || doc.components.some((c) => c.enabled && (c.kind === 'capacitor' || c.kind === 'inductor'));
 
 export const METER_KINDS: readonly ComponentKind[] = ['ammeter', 'voltmeter', 'ohmmeter'];
 

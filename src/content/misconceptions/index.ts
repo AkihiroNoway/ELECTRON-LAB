@@ -210,6 +210,42 @@ const seeds: Array<Parameters<typeof misconceptionSchema.parse>[0]> = [
       options: [opt('コイルと並列に、電流の逃げ道を作る', true, '正しい。実際の回路では、ダイオードなどを並列に入れる。'), opt('スイッチをより速く切る', false, '電流の変化が速いほど、$L\\,di/dt$ は大きくなる。')],
     },
   },
+  {
+    id: 'ac-zero-average', title: '交流電流の平均値が0なら消費電力も0である', world: 'W04',
+    why: '行きと帰りで打ち消し合う、という印象と結び付きやすい。',
+    detect: {
+      prompt: '抵抗に正弦波の交流電流を流した。1周期の電流の平均は0である。抵抗の発熱はどうなるか。',
+      options: [
+        opt('電流の平均が0なので、発熱しない', false, '電力は電流の2乗に比例する。向きが逆でも発熱する。'),
+        opt('電流の向きによらず発熱する', true, '正しい。$p = Ri^2$ は負にならない。'),
+      ],
+    },
+    experiment: { preset: 'ac-ohm', instruction: '「波形」で「R1 電力」を表示する。電流が負の時間にも、電力が0以上であることを確かめる。' },
+    principle: '$p = Ri^2$ なので、平均電力は電流の2乗の平均で決まる。その平方根が実効値である。',
+    conditions: '抵抗の場合である。理想的なコイルとコンデンサでは、受け取ったエネルギーを返すため、平均電力が0になる。',
+    recheck: {
+      prompt: '平均電力が0になるのは、どの部品に正弦波の電圧を加えたときか。',
+      options: [opt('理想的なコンデンサ', true, '正しい。1/4周期ごとに、エネルギーの受取りと返却を繰り返す。'), opt('抵抗', false, '抵抗は、電流の向きによらずエネルギーを熱に変える。')],
+    },
+  },
+  {
+    id: 'ac-voltage-sum', title: '交流でも、電圧計の読みを足せば電源の電圧になる', world: 'W04',
+    why: '直流の直列回路で成り立つ足し算を、実効値にもそのまま当てはめやすい。',
+    detect: {
+      prompt: '抵抗とコイルの直列回路に交流を加えた。抵抗の両端は3 V、コイルの両端は4 V(どちらも実効値)だった。電源の電圧の実効値はどれか。',
+      options: [
+        opt('7 V', false, '2つの電圧は、最大になる時刻が1/4周期ずれている。'),
+        opt('5 V', true, '正しい。位相が90°ずれているので、$\\sqrt{3^2 + 4^2} = 5$ Vになる。'),
+      ],
+    },
+    experiment: { preset: 'ac-rl', instruction: '「フェーザと電力」で、R1とL1の電圧の矢印を表示し、2本をつなぐと電源の矢印になることを確かめる。' },
+    principle: '電圧則は、各瞬間の値で成り立つ。実効値は大きさだけを表すため、位相が違うと足し算できない。フェーザとしてなら足せる。',
+    conditions: '同じ種類の部品だけの直列回路では、位相がそろうため、実効値もそのまま足せる。',
+    recheck: {
+      prompt: '理想的なコイルとコンデンサの直列回路で、コイルの両端は8 V、コンデンサの両端は5 V(実効値)だった。2つを合わせた電圧はどれか。',
+      options: [opt('3 V', true, '正しい。位相が180°ずれているので、差になる。'), opt('13 V', false, 'コイルとコンデンサの電圧は、常に逆向きである。')],
+    },
+  },
 ];
 
 export const MISCONCEPTIONS: Misconception[] = seeds.map((s) => misconceptionSchema.parse(s));
@@ -217,7 +253,6 @@ export const misconceptionById = (id: string): Misconception | undefined => MISC
 
 /** 仕様にあるが、関連する回路が未実装のため、まだ学習できない誤概念。 */
 export const PLANNED_MISCONCEPTIONS: ReadonlyArray<{ title: string; phase: number }> = [
-  { title: '交流電流の平均値が0なら消費電力も0である', phase: 4 },
   { title: '電子の速度と電気信号の伝搬速度は同じである', phase: 5 },
   { title: 'LEDの順方向電圧は常に一定である', phase: 6 },
   { title: 'オペアンプの入力端子間電圧は常に0である', phase: 6 },

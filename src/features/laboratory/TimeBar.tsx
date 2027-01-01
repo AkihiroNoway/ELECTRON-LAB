@@ -2,20 +2,23 @@ import { useEffect, useState } from 'react';
 import { MAX_DURATION, MIN_DURATION } from '../../engine/transient/simulateTransient';
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { useLab } from './store';
-import { useTime } from './timeStore';
+import { showsSteady, useTime } from './timeStore';
 
 /** 1コマで進む割合。 */
 const FRAME = 1 / 100;
 const PACES = [4, 8, 20] as const;
 
 /** 時刻の再生、一時停止、1コマ送り、計算する時間の設定。 */
-export function TimeBar({ duration, ready }: { duration: number; ready: boolean }) {
-  const { t, playing, pace, steady, set } = useTime();
+export function TimeBar({ duration, alternating, ready }: { duration: number; alternating: boolean; ready: boolean }) {
+  const { t, playing, pace, steady: choice, set } = useTime();
+  const steady = useLab((s) => showsSteady(choice, s.doc));
+  // 直流の定常状態は時間によらず一定なので、時刻を操作する意味がない。
+  const frozen = steady && !alternating;
   const now = Math.min(t, duration);
 
   // 再生の進み方は経過時間から決め、計算の刻みや画面の更新間隔には依存させない。
   useEffect(() => {
-    if (!playing || !ready || steady) return;
+    if (!playing || !ready || frozen) return;
     let frame = 0;
     let last: number | null = null;
     const rate = pace === 'real' ? 1 : duration / pace;
@@ -28,12 +31,12 @@ export function TimeBar({ duration, ready }: { duration: number; ready: boolean 
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, ready, steady, pace, duration, set]);
+  }, [playing, ready, frozen, pace, duration, set]);
 
   const move = (to: number) => set({ t: Math.min(duration, Math.max(0, to)), playing: false });
   const frameOf = Math.round(now / (duration * FRAME));
   const speed = pace === 'real' ? 1 : duration / pace;
-  const disabled = !ready || steady;
+  const disabled = !ready || frozen;
 
   return (
     <div className="time-bar" role="group" aria-label="時間の操作">
@@ -58,7 +61,7 @@ export function TimeBar({ duration, ready }: { duration: number; ready: boolean 
         disabled={disabled}
         onChange={(e) => move((Number(e.target.value) / 1000) * duration)}
       />
-      <output data-testid="time">{steady ? '定常状態' : `t = ${formatSI(now, 's', 3)}`}</output>
+      <output data-testid="time">{frozen ? '定常状態' : `t = ${formatSI(now, 's', 3)}`}</output>
       <DurationField duration={duration} />
       <label className="field inline">
         <span className="visually-hidden">再生にかける時間</span>
@@ -69,7 +72,7 @@ export function TimeBar({ duration, ready }: { duration: number; ready: boolean 
           <option value="real">実際の速さ</option>
         </select>
       </label>
-      <label className="check">
+      <label className="check" title={alternating ? '時刻0からの過渡的な変化が消えた後の、くり返しの波形です。回路図には実効値を表示します。' : '十分に時間がたった後の値を表示します。'}>
         <input type="checkbox" checked={steady} onChange={(e) => set({ steady: e.target.checked, playing: false })} />
         定常状態
       </label>

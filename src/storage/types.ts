@@ -56,7 +56,7 @@ export const measurementSchema = z.object({
   params: z.record(z.string(), z.union([z.number(), z.boolean()])),
   readings: z.record(
     z.string(),
-    z.object({ label: z.string(), kind: z.string(), v: nullableNumber, i: nullableNumber, p: nullableNumber }),
+    z.object({ label: z.string(), kind: z.string(), v: nullableNumber, i: nullableNumber, p: nullableNumber, phase: nullableNumber.optional() }),
   ),
   ohms: z.record(z.string(), nullableNumber),
 });
@@ -93,8 +93,9 @@ export const BACKUP_FORMAT = 'electron-lab-backup';
 /**
  * 版2: LED、値を伏せた部品(hidden)、故障(fault)、故障診断の解答(diagnose)を追加した。
  * 版3: コンデンサ、コイル、計算する時間(transient)、スイッチの切替え時刻を追加した。
+ * 版4: 交流電源と、測定記録の位相(phase)を追加した。
  */
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 
 export const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT),

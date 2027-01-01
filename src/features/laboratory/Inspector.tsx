@@ -5,7 +5,7 @@ import { isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitComponent, ty
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { useLab } from './store';
 
-export function Inspector({ sim }: { sim: SimulationResult | null }) {
+export function Inspector({ sim, effective = false }: { sim: SimulationResult | null; effective?: boolean }) {
   const selection = useLab((s) => s.selection);
   const selectedWire = useLab((s) => s.selectedWire);
   const doc = useLab((s) => s.doc);
@@ -84,17 +84,20 @@ export function Inspector({ sim }: { sim: SimulationResult | null }) {
         );
       })}
 
+      {component.kind === 'acsource' && !component.hidden && (
+        <p className="note">実効値は {formatSI((component.params.amplitude as number) / Math.SQRT2, 'V')}、周期は {formatSI(1 / (component.params.frequency as number), 's')}。</p>
+      )}
       {state && spec.terminals.length === 2 && (
         <dl className="readouts">
-          <div><dt>電圧</dt><dd>{formatSI(state.v, 'V')}</dd></div>
-          <div><dt>電流</dt><dd>{formatSI(state.i, 'A')}</dd></div>
+          <div><dt>電圧{effective && '(実効値)'}</dt><dd>{formatSI(state.v, 'V')}</dd></div>
+          <div><dt>電流{effective && '(実効値)'}</dt><dd>{formatSI(state.i, 'A')}</dd></div>
           <div>
-            <dt>{state.p !== null && state.p < 0 ? '供給電力' : '消費電力'}</dt>
+            <dt>{state.p !== null && state.p < 0 ? '供給電力' : '消費電力'}{effective && '(平均)'}</dt>
             <dd>{formatSI(state.p === null ? null : Math.abs(state.p), 'W')}</dd>
           </div>
         </dl>
       )}
-      {state && spec.terminals.length === 2 && (
+      {state && !effective && spec.terminals.length === 2 && (
         <p className="note">
           電圧は{spec.terminals[1]!.label}から見た{spec.terminals[0]!.label}の電位、電流は{spec.terminals[0]!.label}へ流れ込む向きが正(受動符号規約)です。
         </p>

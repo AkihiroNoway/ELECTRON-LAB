@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
 const componentKind = z.enum([
-  'resistor', 'vsource', 'isource', 'switch', 'led', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+  'resistor', 'vsource', 'isource', 'acsource', 'switch', 'led', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
 ]);
 
 const fault = z.discriminatedUnion('type', [
@@ -57,7 +57,7 @@ export const skillIds = [
 export const skillId = z.enum(skillIds);
 export type SkillId = z.infer<typeof skillId>;
 
-const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', '']);
+const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', 'Hz', 'var', 'VA', '°', 'dB', '']);
 
 /** 試験条件。部品定数を一時的に置き換えて解析する。 */
 const override = z.object({ component: z.string(), param: z.string(), value: z.union([z.number(), z.boolean()]) });
@@ -80,6 +80,16 @@ const quantity = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('portPeak'), port: z.string() }),
   /** 電流の絶対値の最大値。 */
   z.object({ kind: z.literal('currentPeak'), component: z.string() }),
+  /** 交流の定常状態で、基準の電源から見た位相[°]。電源の電流は供給する向きで表す。 */
+  z.object({ kind: z.literal('voltagePhase'), component: z.string() }),
+  z.object({ kind: z.literal('currentPhase'), component: z.string() }),
+  z.object({ kind: z.literal('portPhase'), port: z.string() }),
+  /** 基準の電源の端子電圧に対する、測定点の電位の比[dB]。 */
+  z.object({ kind: z.literal('portGain'), port: z.string() }),
+  /** 電源では供給、ほかの部品では消費を正とする。無効電力は誘導性で正。 */
+  z.object({ kind: z.literal('reactivePower'), component: z.string() }),
+  z.object({ kind: z.literal('apparentPower'), component: z.string() }),
+  z.object({ kind: z.literal('powerFactor'), component: z.string() }),
   z.object({ kind: z.literal('resistanceBetween'), a: z.string(), b: z.string() }),
 ]);
 export type Quantity = z.infer<typeof quantity>;

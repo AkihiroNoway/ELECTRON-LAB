@@ -8,6 +8,8 @@ import { PRESETS } from '../../src/content/presets';
 import { circuitDocumentSchema, worldSchema, type ChoiceQuestion } from '../../src/content/schema';
 import { SKILLS } from '../../src/content/skills';
 import { PLANNED_MISSIONS, WORLDS } from '../../src/content/worlds';
+import { simulateSteady } from '../../src/engine/ac/simulateAc';
+import { hasAcSource } from '../../src/engine/circuit/types';
 import { simulateDc } from '../../src/engine/dc/simulate';
 
 const worldIds = new Set(WORLDS.map((w) => w.id));
@@ -100,7 +102,8 @@ describe('例題と設計課題の正しさ', () => {
   it('自由実験室の回路は、抵抗計の台を除いてエラーなく解ける', () => {
     for (const p of PRESETS) {
       circuitDocumentSchema.parse(p.circuit);
-      const sim = simulateDc(p.circuit);
+      // 画面と同じく、交流は定常状態、それ以外は最初の状態を調べる。
+      const sim = hasAcSource(p.circuit) ? simulateSteady(p.circuit) : simulateDc(p.circuit);
       expect(sim.diagnostics.filter((d) => d.severity === 'error'), p.id).toEqual([]);
     }
   });

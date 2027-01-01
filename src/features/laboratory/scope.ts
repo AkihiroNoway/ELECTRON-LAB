@@ -44,6 +44,7 @@ export function scopeChannels(doc: CircuitDocument, run: TransientResult): Chann
       case 'inductor': return [element('v', '電圧', 'V'), element('i', '電流', 'A'), energy('inductance', 'i')];
       case 'resistor':
       case 'led': return [element('v', '電圧', 'V'), element('i', '電流', 'A'), element('p', '電力', 'W')];
+      case 'acsource':
       case 'vsource':
       case 'isource': return [element('v', '端子電圧', 'V'), element('i', '供給電流', 'A', -1), element('p', '供給電力', 'W', -1)];
       default: return [];
@@ -81,7 +82,7 @@ export function energyBalance(doc: CircuitDocument, run: TransientResult, t: num
     for (let k = 1; k < samples.length; k++) {
       absorbed += (((samples[k - 1]!.elements[id]?.p ?? 0) + (samples[k]!.elements[id]?.p ?? 0)) / 2) * (samples[k]!.t - samples[k - 1]!.t);
     }
-    if (c.kind === 'vsource' || c.kind === 'isource') {
+    if (c.kind === 'vsource' || c.kind === 'isource' || c.kind === 'acsource') {
       total.supplied -= absorbed;
       continue;
     }
@@ -99,7 +100,7 @@ export function energyBalance(doc: CircuitDocument, run: TransientResult, t: num
 
 /** 2つの回路で異なる、主な部品定数の説明。残した波形の条件を示すために使う。 */
 export function describeDifference(before: CircuitDocument, after: CircuitDocument, format: (value: number, unit: Unit) => string): string {
-  const units: Record<string, Unit> = { resistance: 'Ω', capacitance: 'F', inductance: 'H', voltage: 'V', current: 'A', windingResistance: 'Ω', switchTime: 's' };
+  const units: Record<string, Unit> = { resistance: 'Ω', capacitance: 'F', inductance: 'H', voltage: 'V', amplitude: 'V', frequency: 'Hz', current: 'A', windingResistance: 'Ω', switchTime: 's' };
   const now = new Map(after.components.map((c) => [c.id, c]));
   return before.components.flatMap((c) =>
     Object.entries(c.params).flatMap(([key, value]) =>
