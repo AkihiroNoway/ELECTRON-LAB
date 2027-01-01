@@ -17,10 +17,10 @@ const CURRENT_SLACK = 1e-15;
  * 各LEDの導通・非導通を仮定して線形回路として解き、仮定と矛盾しない解だけを採用する。
  * 解がない、または2つ以上ある場合は、値を1つに決めずエラーを返す。
  *
- * previousは、時間変化の計算で直前の時刻に導通していたLED。
+ * previousは、時間変化の計算で直前の時刻の解。導通していたLEDと、反復の初期値に使う電位を引き継ぐ。
  * 同じ状態のまま矛盾がなければ、その解を続ける(ほかの組合せは、状態が変わるときだけ調べる)。
  */
-export function solveWithLeds(netlist: StaticNetlist, previous?: ReadonlySet<string>): NetSolution {
+export function solveWithLeds(netlist: StaticNetlist, previous?: Pick<NetSolution, 'conducting' | 'localVoltages'>, outputs?: ReadonlyMap<string, number>): NetSolution {
   const leds = netlist.elements.filter((e): e is Led => e.type === 'D');
   const linear = (on: ReadonlySet<string>) =>
     solveNetlist({
@@ -32,11 +32,11 @@ export function solveWithLeds(netlist: StaticNetlist, previous?: ReadonlySet<str
             ? { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: e.vf, rs: e.rd }
             : { id: e.id, type: 'OPEN', n1: e.n1, n2: e.n2 },
       ),
-    });
+    }, { start: previous?.localVoltages, ...(outputs ? { outputs } : {}) });
 
-  if (previous && leds.length > 0) {
-    const same = linear(previous);
-    if (same.status === 'ok' && isConsistent(leds, previous, same)) return { ...same, conducting: previous };
+  if (previous?.conducting && leds.length > 0) {
+    const same = linear(previous.conducting);
+    if (same.status === 'ok' && isConsistent(leds, previous.conducting, same)) return { ...same, conducting: previous.conducting };
   }
 
   const allOff = linear(new Set());
@@ -52,33 +52,39 @@ export function solveWithLeds(netlist: StaticNetlist, previous?: ReadonlySet<str
     quality: null,
   });
   if (leds.length > MAX_LEDS) {
-    return fail('LED_TOO_MANY', `LEDが${leds.length}個あります。計算できるのは${MAX_LEDS}個までです。`, 'LEDの数を減らしてください。');
+    return fail('LED_TOO_MANY', `定電圧降下モデルのLEDとダイオードが${leds.length}個あります。計算できるのは${MAX_LEDS}個までです。`, '数を減らすか、指数関数モデルに切り替えてください。');
   }
 
   let found: NetSolution | null = null;
   let solvable = false;
+  let unconverged: NetSolution | null = null;
   for (let mask = 0; mask < 2 ** leds.length; mask++) {
     const on = new Set(leds.filter((_, k) => mask & (1 << k)).map((d) => d.id));
     const solution = mask === 0 ? allOff : linear(on);
-    if (solution.status === 'error') continue;
+    if (solution.status === 'error') {
+      if (solution.diagnostics.some((d) => d.code === 'NOT_CONVERGED')) unconverged = solution;
+      continue;
+    }
     solvable = true;
     if (!isConsistent(leds, on, solution)) continue;
     if (found === null) found = { ...solution, conducting: on };
     else if (!sameState(found, solution)) {
       return fail(
         'LED_NOT_UNIQUE',
-        'LEDどうしの電流の分かれ方を1つに決められません。',
-        '順方向電圧が同じLEDを並列にしています。LEDごとに抵抗を直列に入れてください。現実の回路でも、わずかな特性の差で電流が一方に偏ります。',
+        'ダイオードどうしの電流の分かれ方を1つに決められません。',
+        '順方向電圧が同じダイオードかLEDを並列にしています。1個ごとに抵抗を直列に入れてください。現実の回路でも、わずかな特性の差で電流が一方に偏ります。',
       );
     }
   }
   if (found) return found;
+  // 計算の失敗を、「解がない回路」と取り違えない。
+  if (unconverged) return unconverged;
   // LEDの状態に関係なく解けない回路では、短絡などの本来の原因を示す。
   if (!solvable && allOff.status === 'error') return allOff;
   return fail(
     'LED_NO_SOLUTION',
-    'LEDの電流を決められません。',
-    'LEDと直列に、電流を制限する抵抗を入れてください。電流源を使う場合は、LEDの向き(アノードからカソード)を確認してください。',
+    'LEDまたはダイオードの電流を決められません。',
+    '直列に、電流を制限する抵抗を入れてください。電流源を使う場合は、向き(アノードからカソード)を確認してください。',
   );
 }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { circuitDocumentSchema, skillId } from '../content/schema';
+import { circuitDocumentSchema, fieldSceneSchema, skillId, unitSchema } from '../content/schema';
 
 /** 端末内に保存するデータの型。読込み時にも同じスキーマで検証する。 */
 
@@ -29,6 +29,8 @@ export const progressSchema = z.object({
   skipped: z.array(z.string()),
   /** 手順ごとの作業中の回路。 */
   circuits: z.record(z.string(), circuitDocumentSchema),
+  /** 手順ごとの、作業中の場の実験。 */
+  scenes: z.record(z.string(), fieldSceneSchema),
   /** "手順ID:設問ID"をキーとする予測値。 */
   predictions: z.record(z.string(), z.object({ value: z.number(), confidence: z.enum(['low', 'middle', 'high']) })),
   hints: z.record(z.string(), z.number().int().min(0).max(5)),
@@ -47,6 +49,9 @@ export const savedCircuitSchema = z.object({
 });
 export type SavedCircuit = z.infer<typeof savedCircuitSchema>;
 
+export const savedSceneSchema = z.object({ id: z.string(), name: z.string().min(1).max(80), scene: fieldSceneSchema, updatedAt: z.number() });
+export type SavedScene = z.infer<typeof savedSceneSchema>;
+
 const nullableNumber = z.number().nullable();
 export const measurementSchema = z.object({
   id: z.string(),
@@ -56,9 +61,11 @@ export const measurementSchema = z.object({
   params: z.record(z.string(), z.union([z.number(), z.boolean()])),
   readings: z.record(
     z.string(),
-    z.object({ label: z.string(), kind: z.string(), v: nullableNumber, i: nullableNumber, p: nullableNumber }),
+    z.object({ label: z.string(), kind: z.string(), v: nullableNumber, i: nullableNumber, p: nullableNumber, phase: nullableNumber.optional() }),
   ),
   ohms: z.record(z.string(), nullableNumber),
+  scene: fieldSceneSchema.shape.kind.optional(),
+  values: z.record(z.string(), z.object({ label: z.string(), unit: unitSchema, value: nullableNumber })).optional(),
 });
 
 export const explanationSchema = z.object({
@@ -93,8 +100,11 @@ export const BACKUP_FORMAT = 'electron-lab-backup';
 /**
  * 版2: LED、値を伏せた部品(hidden)、故障(fault)、故障診断の解答(diagnose)を追加した。
  * 版3: コンデンサ、コイル、計算する時間(transient)、スイッチの切替え時刻を追加した。
+ * 版4: 交流電源と、測定記録の位相(phase)を追加した。
+ * 版5: 場の実験の作業内容(scenes)、保存した実験(fields)、測定値(values)を追加した。
+ * 版6: ダイオード、トランジスタ、オペアンプ、LEDのモデルの選択、過渡計算を動作点から始める設定(fromSteady)を追加した。
  */
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 6;
 
 export const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT),
@@ -108,6 +118,7 @@ export const backupSchema = z.object({
     explanations: z.array(explanationSchema),
     reviews: z.array(reviewSchema),
     sessions: z.array(sessionSchema),
+    fields: z.array(savedSceneSchema),
   }),
 });
 export type Backup = z.infer<typeof backupSchema>;

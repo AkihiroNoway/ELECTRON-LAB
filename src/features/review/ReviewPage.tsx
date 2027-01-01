@@ -6,6 +6,7 @@ import { REVIEW_INTERVAL_DAYS } from '../../assessment/review';
 import { ChoiceQuestion } from '../../components/ChoiceQuestion';
 import { RichText } from '../../components/Math';
 import { NumericQuestion } from '../../components/NumericQuestion';
+import { presetPath } from '../../content/fieldPresets';
 import { MISCONCEPTIONS, misconceptionById, PLANNED_MISCONCEPTIONS } from '../../content/misconceptions';
 import { missionById } from '../../content/missions';
 import type { ChoiceQuestion as ChoiceData, Misconception } from '../../content/schema';
@@ -104,7 +105,7 @@ function MisconceptionLesson({ item }: { item: Misconception }) {
         <>
           <h3>2. 実験で確かめる</h3>
           <RichText text={item.experiment.instruction} />
-          <a className="button" href={href('lab', 'preset', item.experiment.preset)}>実験室で開く</a>
+          <a className="button" href={href(...presetPath(item.experiment.preset))}>実験室で開く</a>
           <h3>3. 原理を整理する</h3>
           <dl className="about">
             <dt>誤解が生じる理由</dt><dd><RichText text={item.why} /></dd>

@@ -1,0 +1,222 @@
+import { switchingCircuit } from '../presets';
+
+const VT = 0.0258649;
+const VBE = 0.65 + VT * Math.log(99);
+const linear = switchingCircuit(3.3, 2200, 50);
+
+export const m023 = {
+  id: 'M023',
+  version: 1,
+  title: 'トランジスタで大きな電流を開閉せよ',
+  world: 'W06',
+  difficulty: 3,
+  prerequisites: ['M021'],
+  objectives: [
+    'ベース電流、コレクタ電流、負荷の関係から、動作領域を判断できる。',
+    'トランジスタを飽和させる条件を、電流増幅率のばらつきまで含めて設計できる。',
+    '活性領域と飽和領域で、発熱が大きく違う理由を説明できる。',
+  ],
+  background:
+    'マイコンの出力端子から取り出せる電流は、数mA～20 mA程度に限られる。リレーやモーター、明るいランプには足りない。小さな電流で、12 V、100 mAの負荷を確実に入り切りするにはどうすればよいだろうか。',
+  fixedConditions: ['負荷は120 Ω、電源は12 V。', 'マイコンの出力は、オンで3.3 V、オフで0 Vとする。', 'トランジスタのVBEは、1 mA、27 ℃で0.65 V。'],
+  variables: ['入力電圧', 'ベース抵抗', '電流増幅率'],
+  estimatedMinutes: 35,
+  steps: [
+    {
+      type: 'observe',
+      id: 's1',
+      title: '入力電圧を変えて、3つの領域を見つける',
+      lessonStep: 4,
+      required: true,
+      skills: ['semiconductor', 'measurement'],
+      circuit: switchingCircuit(0.5, 1000),
+      body: 'VINを0～3.3 Vの範囲で4種類以上変えて記録しよう。A2はベース電流、A1は負荷の電流、VM1はコレクタ・エミッタ間の電圧を測る。\nQ1を選ぶと、右の欄に動作領域が表示される。下の「特性曲線」では、負荷線の上を動作点が動く様子を見られる。',
+      records: [{ label: 'VINを4種類以上記録', component: 'VIN', param: 'voltage', distinct: 4, minMeters: 1 }],
+      hints: [
+        '0.5 V、1 V、1.5 V、3.3 Vのように、広い範囲で変える。',
+        'VINが約0.6 Vになるまで、ベース電流はほとんど流れない。',
+        '負荷の電流は、ベース電流に比例して増え、その後、頭打ちになる。',
+        '電流の上限は、負荷と電源で決まる。',
+        '3.3 Vでは、負荷の電流は約99 mA、VM1は約0.11 Vで、飽和領域にある。',
+      ],
+    },
+    {
+      type: 'predict',
+      id: 's2',
+      title: '飽和したときの電流を予測する',
+      lessonStep: 6,
+      required: true,
+      skills: ['semiconductor'],
+      circuit: switchingCircuit(0, 1000),
+      body: 'RB = 1 kΩ、β = 100で、VINを3.3 Vにする。負荷の電流が約100 mAのとき、VBEは約0.77 Vになる。',
+      questions: [
+        {
+          id: 'q1', prompt: 'ベース電流(A2)', unit: 'A', expected: (3.3 - VBE) / 1000, tolerance: 0.03, estimate: 0.002,
+          solution: '$(3.3 - 0.77)/1000 = 2.53$ mA。',
+          pitfalls: [{ value: 3.3e-3, feedback: 'VBEを引いていない。' }],
+          simulate: { circuit: switchingCircuit(3.3, 1000), quantity: { kind: 'elementCurrent', component: 'A2' } },
+        },
+        {
+          id: 'q2', prompt: '負荷の電流(A1)', unit: 'A', expected: 11.9 / 120, tolerance: 0.02, estimate: 0.002,
+          solution: '$\\beta I_B = 253$ mAだが、12 Vと120 Ωでは100 mAより多くは流れない。VCEを約0.1 Vとして $11.9/120 = 99$ mA。トランジスタは飽和している。',
+          pitfalls: [{ value: 0.253, feedback: 'いつもβ倍になるとしている。負荷と電源で決まる上限を超える電流は流れない。' }],
+          simulate: { circuit: switchingCircuit(3.3, 1000), quantity: { kind: 'elementCurrent', component: 'A1' } },
+        },
+      ],
+    },
+    {
+      type: 'compare',
+      id: 's3',
+      title: '予測と結果を比べる',
+      lessonStep: 8,
+      required: true,
+      skills: ['semiconductor'],
+      body: 'VINを3.3 Vにして、「特性曲線」で動作点の位置を確かめよう。',
+      predictStep: 's2',
+      commentary:
+        'ベース電流がさらに増えても、負荷の電流はほとんど変わらない。負荷線の端に達しているためである。このとき、コレクタ電流とベース電流の比は約39で、βの100より小さい。スイッチとして使うときは、この余裕を意図して作る。',
+    },
+    {
+      type: 'numeric',
+      id: 's4',
+      title: '駆動が足りないときの発熱',
+      lessonStep: 10,
+      required: true,
+      skills: ['semiconductor'],
+      circuit: linear,
+      body: 'βが50の品物で、RB = 2.2 kΩとした。VBEは約0.755 Vである。ベース電流が足りず、Q1は活性領域にある。',
+      questions: [
+        {
+          id: 'q1', prompt: '負荷の電流(A1)', unit: 'A', expected: (50 * (3.3 - 0.755)) / 2200, tolerance: 0.03, estimate: 0.002,
+          solution: '$I_B = (3.3 - 0.755)/2200 = 1.157$ mA。$I_C = 50 \\times 1.157 = 57.8$ mA。',
+          pitfalls: [{ value: 0.1, feedback: '飽和しているとみなしている。βIBと、負荷で決まる上限を比べよう。' }],
+          simulate: { circuit: linear, quantity: { kind: 'elementCurrent', component: 'A1' } },
+        },
+        {
+          id: 'q2', prompt: 'Q1で消費される電力', unit: 'W', expected: (12 - 120 * 0.05784) * 0.05784 + 0.755 * 1.157e-3, tolerance: 0.03, estimate: 0.002,
+          solution: '$V_{CE} = 12 - 120 \\times 0.0578 = 5.06$ V。$5.06 \\times 0.0578 = 0.293$ W。ベース側の0.9 mWは小さい。',
+          pitfalls: [{ value: 0.0127, feedback: '飽和しているときの値である。VCEを負荷の電圧降下から求めよう。' }, { value: 12 * 0.05784, feedback: '電源の電圧を使っている。トランジスタの両端の電圧を使おう。' }],
+          simulate: { circuit: linear, quantity: { kind: 'elementPower', component: 'Q1' } },
+        },
+      ],
+      hints: [
+        'まずベース電流を求める。',
+        '活性領域なら、コレクタ電流はβ倍になる。',
+        'VCEは、電源の電圧から負荷の電圧降下を引いた値である。',
+        '$P = V_{CE}I_C$。',
+        '57.8 mAと0.29 W。',
+      ],
+    },
+    {
+      type: 'design',
+      id: 's5',
+      title: 'ばらつきを考えてベース抵抗を選ぶ',
+      lessonStep: 11,
+      required: true,
+      skills: ['design', 'semiconductor'],
+      circuit: switchingCircuit(3.3, 2200, 50),
+      body: 'βは、同じ型番でも50～200の範囲でばらつくとする。どの品物でも確実に飽和し、マイコンの端子の電流が6 mAを超えないように、RBを選ぼう。',
+      requirements: ['β = 50と200の両方で、VCEが0.2 V以下', '端子の電流が6 mA以下', '入力が0 Vのとき、負荷の電流が1 μA以下', 'RBは330、470、680 Ω、1、1.5、2.2 kΩから選ぶ'],
+      allowedKinds: ['resistor', 'junction'],
+      conditions: [
+        ...[50, 200].map((beta) => ({
+          label: `オン、β = ${beta}`, overrides: [{ component: 'VIN', param: 'voltage', value: 3.3 }, { component: 'Q1', param: 'beta', value: beta }],
+          checks: [
+            { type: 'quantity', label: 'VCE', quantity: { kind: 'elementVoltage', component: 'Q1' }, unit: 'V', max: 0.2 },
+            { type: 'quantity', label: '負荷の電流', quantity: { kind: 'elementCurrent', component: 'RL' }, unit: 'A', min: 0.095 },
+            { type: 'quantity', label: '端子の電流', quantity: { kind: 'sourceCurrent', component: 'VIN' }, unit: 'A', max: 0.006 },
+            { type: 'allParams', label: '抵抗の値', kind: 'resistor', param: 'resistance', allowed: [120, 330, 470, 680, 1000, 1500, 2200] },
+          ],
+        })),
+        {
+          label: 'オフ', overrides: [{ component: 'VIN', param: 'voltage', value: 0 }],
+          checks: [{ type: 'quantity', label: '負荷の電流', quantity: { kind: 'elementCurrent', component: 'RL' }, unit: 'A', max: 1e-6 }],
+        },
+      ],
+      metrics: [{ label: '現在の条件でのQ1の消費電力', quantity: { kind: 'elementPower', component: 'Q1' }, unit: 'W' }],
+      modelDesign: 'RB = 680 Ω。端子の電流は約3.7 mAで、β = 50でもコレクタ電流との比は約27となり、余裕を持って飽和する。',
+      alternatives: '470 Ωでも合格し、飽和の余裕が増えるが、端子の電流は約5.4 mAになる。1 kΩでも合格するが、β = 50での比は約39で、温度が低くβが下がると余裕が少ない。330 Ωは端子の電流を超え、1.5 kΩではβ = 50の品物が飽和しない。',
+      solutions: [switchingCircuit(3.3, 680), switchingCircuit(3.3, 470), switchingCircuit(3.3, 1000)],
+      hints: [
+        '最も条件の悪いβはどちらかを考える。',
+        'β = 50で100 mAを流すには、少なくとも2 mAのベース電流が必要である。',
+        '$R_B = (3.3 - 0.77)/I_B$。',
+        'ベース電流を2 mAより大きく、6 mA以下にする。',
+        'RB = 470 Ω、680 Ω、1 kΩのどれか。',
+      ],
+    },
+    {
+      type: 'choice',
+      id: 's6',
+      title: 'MOSFETに替えると',
+      lessonStep: 12,
+      required: true,
+      skills: ['semiconductor'],
+      body: 'トランジスタの代わりに、しきい値電圧が十分に低いNチャネルMOSFETを使うことを考える。',
+      question: {
+        prompt: 'オンのままの状態で、マイコンの端子の電流はどうなるか。',
+        options: [
+          { text: 'ほぼ0になる', correct: true, feedback: '正しい。ゲートは絶縁されているため、電圧だけで制御でき、電流はほとんど流れない。' },
+          { text: '負荷の電流のβ分の1になる', correct: false, feedback: 'βはバイポーラトランジスタの性質である。MOSFETはゲートの電圧で電流を制御する。' },
+          { text: '負荷の電流と同じになる', correct: false, feedback: '負荷の電流はドレインからソースへ流れ、電源から供給される。' },
+        ],
+      },
+      explanation: 'ただし、ゲートにはコンデンサの性質があり、切り替える瞬間には充電の電流が流れる。この教材のMOSFETは、ゲートの容量を含まない。',
+    },
+    {
+      type: 'explain',
+      id: 's7',
+      title: '自分の言葉で説明する',
+      lessonStep: 14,
+      required: false,
+      skills: ['semiconductor'],
+      body: '',
+      prompts: ['飽和させたほうが、活性領域で使うより負荷の電流が大きいのに、トランジスタの発熱が小さいのはなぜか。', 'ベース電流に余裕を持たせるのはなぜか。'],
+      keywords: ['VCE', '飽和', '活性領域', '電力', 'ばらつき', 'ベース電流'],
+      rubric: [
+        '発熱が、電流とコレクタ・エミッタ間の電圧の積で決まることを述べた。',
+        '飽和すると電圧が非常に小さくなることを述べた。',
+        'βのばらつきや温度変化を、余裕の理由として述べた。',
+      ],
+      modelAnswer:
+        'トランジスタの発熱は、コレクタ電流とVCEの積で決まる。飽和すると電流は大きくなるが、VCEが約0.1 Vまで下がるので積は小さい。活性領域では、電流も電圧も中くらいの値になるため、積が大きい。βには品物ごとの差と温度による変化があるため、最も小さいβでも飽和するように、ベース電流を多めに流す。',
+    },
+  ],
+  explanation: {
+    summary: 'スイッチとして使うトランジスタは、遮断と飽和の2つの状態を行き来する。最も小さいβでも飽和するベース電流を流すと、VCEと発熱を小さくできる。',
+    levels: {
+      intuitive: '蛇口を軽くひねると、水の量を調節できる。全開にすると、それ以上ひねっても水量は変わらず、水道管の太さで決まる。\nトランジスタの飽和は全開の状態に当たる。ただし、ひねるのに必要なベース電流も、流れ続けている。',
+      highSchool: '活性領域では $I_C = \\beta I_B$。$\\beta I_B$ が $V_{CC}/R_L$ を超えると、電流は負荷で決まり、飽和する。',
+      undergraduate: '飽和では、ベース・コレクタ間の接合も順方向になる。エバース・モルのモデル(逆方向のβを1とする)では、$V_{CE} = V_T\\ln\\frac{I_C+2I_B}{I_B-I_C/\\beta}$ となる。この課題の3.3 V、1 kΩでは109 mVで、シミュレーションと一致する。$I_B$ を増やすほど $V_{CE}$ は小さくなる。',
+      advanced: '飽和するとベースに余分なキャリアがたまり、切るときに時間がかかる(蓄積時間)。速い回路では、ショットキーダイオードで深い飽和を避ける。この教材のモデルは接合容量と蓄積電荷を含まず、切替えは瞬時に起こる。',
+      practice: 'データシートの $V_{CE(sat)}$ は、電流の比が10や20の条件で示されることが多い。リレーやモーターの負荷では、切る瞬間にコイルの電流が高い電圧を生むため、負荷と並列に逆向きのダイオードを入れて、電流の逃げ道を作る。',
+    },
+    example: [
+      '問い: 5 V出力のマイコンで、12 V、0.5 Aの負荷を開閉する。β(最小) = 80、VBE = 0.8 Vとして、ベース抵抗を求める。',
+      '1. 必要な最小のベース電流は $0.5/80 = 6.25$ mA。',
+      '2. 余裕を見て2倍の12.5 mAとする。',
+      '3. $R_B = (5 - 0.8)/0.0125 = 336$ Ω。330 Ωを選ぶ。',
+      '4. 端子の電流12.7 mAが、マイコンの定格以下であることを確かめる。超えるなら、MOSFETか2段の構成を考える。',
+    ],
+    formulas: ['bjt-gain', 'mosfet-current', 'ohm'],
+  },
+  commonMistakes: [
+    'コレクタ電流は、いつもベース電流のβ倍になると考える。',
+    'βの標準値だけで設計し、最小値を確かめない。',
+    'ベース抵抗を省く。ベース・エミッタ間はダイオードなので、大きな電流が流れる。',
+  ],
+  advanced: '自由実験室の「MOSFETの動作領域」で、VGを2～6 Vに変え、線形領域と飽和領域の境目を探そう。MOSFETの「飽和領域」が、バイポーラトランジスタの「活性領域」に当たることに注意しよう。',
+  relatedUnits: ['W06', 'W09', 'W12', 'W15'],
+  reviewQuestions: [
+    {
+      id: 'r1', prompt: 'βの最小値が100のトランジスタで、0.2 Aの負荷を開閉する。飽和に必要な最小のベース電流はいくらか。', unit: 'A', expected: 0.002, tolerance: 0.02,
+      solution: '$0.2/100 = 2$ mA。実際には、これより余裕を持たせる。',
+      pitfalls: [{ value: 20, feedback: 'βを掛けている。ベース電流はコレクタ電流より小さい。' }],
+    },
+    {
+      id: 'r2', prompt: 'VCE = 0.2 V、IC = 0.5 Aで飽和している。コレクタ側の消費電力はいくらか。', unit: 'W', expected: 0.1, tolerance: 0.02,
+      solution: '$0.2 \\times 0.5 = 0.1$ W。',
+      pitfalls: [{ value: 0.4, feedback: '割り算をしている。電力は電圧と電流の積である。' }],
+    },
+  ],
+};

@@ -65,6 +65,9 @@ export function routeWires(doc: CircuitDocument, netOf: (key: string) => string)
       const p = terminalPosition(c, t.id);
       terminals.set(pointKey(p.x, p.y), netOf(terminalKey(c.id, t.id)));
     }
+    if (specs.length === 3) {
+      for (const dx of [-GRID, 0, GRID]) for (const dy of [-GRID, 0, GRID]) raise(c.x + dx, c.y + dy, COST.body);
+    }
     if (specs.length === 2) {
       for (const dx of [-GRID, 0, GRID]) {
         const p = rotate({ x: dx, y: 0 }, c.rotation);

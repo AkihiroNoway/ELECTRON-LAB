@@ -44,7 +44,7 @@ export interface ComponentSpec {
   nameJa: string;
   nameEn: string;
   prefix: string;
-  category: '基本部品' | '電源' | '半導体' | '測定器' | '補助';
+  category: '基本部品' | '電源' | '半導体' | 'アナログ' | '測定器' | '補助';
   terminals: TerminalSpec[];
   defaultRotation: 0 | 90 | 180 | 270;
   params: ParamSpec[];
@@ -138,6 +138,40 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     simplification: '最大電流、残量による電圧低下、保護回路を無視する。内部抵抗0 Ωは理想電圧源である。',
     misconception: '電池が常に一定の電流を供給するわけではない。電流は負荷の抵抗によって変わる。',
     relatedWorlds: ['W02'],
+  },
+  acsource: {
+    kind: 'acsource',
+    nameJa: '交流電圧源',
+    nameEn: 'AC voltage source',
+    prefix: 'V',
+    category: '電源',
+    terminals: TWO_TERMINALS('p', 'n', '端子1', '端子2'),
+    defaultRotation: 90,
+    params: [
+      {
+        type: 'number', key: 'amplitude', label: '振幅(最大値)', unit: 'V', default: 10, min: 0, max: 1000,
+        slider: { min: 0, max: 20, scale: 'linear', step: 0.5 },
+      },
+      {
+        type: 'number', key: 'frequency', label: '周波数', unit: 'Hz', default: 1000, min: 1e-3, max: 1e9,
+        slider: { min: 10, max: 1e5, scale: 'log' },
+      },
+      {
+        type: 'number', key: 'phase', label: '初期位相', unit: '°', default: 0, min: -360, max: 360,
+        slider: { min: -180, max: 180, scale: 'linear', step: 5 },
+      },
+      {
+        type: 'number', key: 'internalResistance', label: '内部抵抗', unit: 'Ω', default: 0, min: 0, max: 1e6,
+        slider: { min: 0, max: 100, scale: 'linear', step: 1 },
+      },
+    ],
+    principle: '両端の電位差を、正弦波の形で周期的に変える。1周期の平均は0 Vである。',
+    mathModel: 'v = V_m\\sin(2\\pi f t + \\theta) + r\\,i,\\qquad V_{\\mathrm{rms}} = \\frac{V_m}{\\sqrt{2}}',
+    purpose: '交流回路の実験、周波数による応答の違いの測定。',
+    validRange: '振幅0 V～1000 V、1 mHz～1 GHz。回路の寸法が波長より十分小さい範囲。',
+    simplification: '波形のひずみ、最大電流、周波数の揺らぎを無視する。',
+    misconception: '「100 V」は最大値ではなく実効値を指すことが多い。この部品では最大値を設定する。実効値は最大値の約0.707倍である。',
+    relatedWorlds: ['W04'],
   },
   isource: {
     kind: 'isource',
@@ -259,6 +293,7 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     terminals: TWO_TERMINALS('a', 'k', 'アノード(正側)', 'カソード(負側)'),
     defaultRotation: 90,
     params: [
+      { type: 'boolean', key: 'exponential', label: 'モデル', default: false, onLabel: '指数関数モデル(Level 4)', offLabel: '定電圧降下モデル(Level 2)' },
       {
         type: 'number', key: 'forwardVoltage', label: '順方向電圧', unit: 'V', default: 2, min: 0.1, max: 10,
         slider: { min: 1.5, max: 3.6, scale: 'linear', step: 0.05 },
@@ -276,9 +311,136 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
     mathModel: 'i > 0:\\ v = V_F + r_d\\,i,\\qquad v < V_F:\\ i = 0',
     purpose: '表示、照明、フォトカプラ、光通信の光源。',
     validRange: '順方向電圧0.1～10 V。電流が定格以下で、温度が一定の範囲。',
-    simplification: '順方向電圧に達するまで電流を0、達した後は一定電圧(と導通時の抵抗)とみなす定電圧降下モデル。指数関数的な特性、温度依存、逆方向の漏れ電流と降伏、破壊、明るさを計算しない。',
+    simplification: '定電圧降下モデルでは、順方向電圧に達するまで電流を0、達した後は一定電圧(と導通時の抵抗)とみなす。指数関数モデルでは、定格電流のときの電圧を順方向電圧とし(理想係数2)、導通時の抵抗を使わない。温度依存、逆方向の降伏、破壊、明るさを計算しない。',
     misconception: 'LEDは電圧で明るさが決まる部品ではない。わずかな電圧の差で電流が大きく変わるため、電流を制限する抵抗などが必要である。',
     relatedWorlds: ['W02', 'W06'],
+  },
+  diode: {
+    kind: 'diode', nameJa: 'ダイオード', nameEn: 'Diode', prefix: 'D', category: '半導体',
+    terminals: TWO_TERMINALS('a', 'k', 'アノード(正側)', 'カソード(負側)'),
+    defaultRotation: 0,
+    params: [
+      { type: 'boolean', key: 'exponential', label: 'モデル', default: true, onLabel: '指数関数モデル(Level 4)', offLabel: '定電圧降下モデル(Level 2)' },
+      { type: 'number', key: 'forwardVoltage', label: '順方向電圧(1 mA、27 ℃)', unit: 'V', default: 0.6, min: 0.1, max: 2, slider: { min: 0.2, max: 1, scale: 'linear', step: 0.01 } },
+      { type: 'number', key: 'ideality', label: '理想係数 n', unit: '', default: 1, min: 1, max: 2, slider: { min: 1, max: 2, scale: 'linear', step: 0.05 } },
+      { type: 'number', key: 'temperature', label: '温度', unit: '℃', default: 27, min: -55, max: 150, slider: { min: -20, max: 120, scale: 'linear', step: 1 } },
+    ],
+    principle: 'p型とn型の半導体の境目に空乏層ができる。順方向の電圧は障壁を下げて電流を流し、逆方向の電圧は障壁を上げて電流を止める。',
+    mathModel: 'i = I_S\\left(e^{v/(nV_T)}-1\\right),\\qquad V_T = \\frac{kT}{q}\\approx 25.9\\,\\mathrm{mV}\\ (27\\,{}^\\circ\\mathrm{C})',
+    purpose: '整流、電圧の制限、逆接続からの保護、コイルの電流の逃げ道。',
+    validRange: '順方向電圧0.1～2 V(1 mA、27 ℃)、-55～150 ℃。接合の直列抵抗が無視できる電流の範囲。',
+    simplification: '定電圧降下モデルでは、順方向電圧に達するまで電流を0とし、温度と理想係数を使わない。指数関数モデルでも、直列抵抗、接合容量、逆回復、逆方向の降伏、自己発熱を無視する。遮断中の漏れ電流は1 GΩの抵抗で表す。',
+    misconception: '順方向電圧は決まった定数ではない。電流が10倍になるごとに約60 mV(n = 1)増え、温度が1 ℃上がるごとに約2 mV減る。',
+    relatedWorlds: ['W06', 'W07', 'W12'],
+  },
+  zener: {
+    kind: 'zener', nameJa: 'ツェナーダイオード', nameEn: 'Zener diode', prefix: 'DZ', category: '半導体',
+    terminals: TWO_TERMINALS('a', 'k', 'アノード(正側)', 'カソード(負側)'),
+    defaultRotation: 0,
+    params: [
+      { type: 'number', key: 'zenerVoltage', label: '降伏電圧(5 mA)', unit: 'V', default: 5.1, min: 2, max: 200, slider: { min: 2.4, max: 24, scale: 'linear', step: 0.1 } },
+      { type: 'number', key: 'forwardVoltage', label: '順方向電圧(1 mA、27 ℃)', unit: 'V', default: 0.6, min: 0.1, max: 2, slider: { min: 0.2, max: 1, scale: 'linear', step: 0.01 } },
+      { type: 'number', key: 'ideality', label: '理想係数 n', unit: '', default: 1, min: 1, max: 2, slider: { min: 1, max: 2, scale: 'linear', step: 0.05 } },
+      { type: 'number', key: 'temperature', label: '温度', unit: '℃', default: 27, min: -55, max: 150, slider: { min: -20, max: 120, scale: 'linear', step: 1 } },
+    ],
+    principle: '逆方向の電圧が降伏電圧に達すると、電流が急に流れ始める。電流が変わっても電圧はあまり変わらない。',
+    mathModel: 'i = I_S\\left(e^{v/(nV_T)}-1\\right) - I_Z\\,e^{-(v+V_Z)/V_B}',
+    purpose: '一定の電圧を作る、過大な電圧から回路を守る。',
+    validRange: '降伏電圧2～200 V。電流を抵抗などで制限した範囲。',
+    simplification: '降伏の鋭さを、電流が約2.7倍になるごとに50 mV増える指数関数とみなす。定格電力、降伏電圧の温度変化、接合容量を無視する。遮断中の漏れ電流は1 GΩの抵抗で表す。',
+    misconception: '降伏は故障ではない。電流を制限していれば、逆方向の電圧を下げると元に戻る。',
+    relatedWorlds: ['W06', 'W07'],
+  },
+  npn: {
+    kind: 'npn', nameJa: 'NPNトランジスタ', nameEn: 'NPN transistor', prefix: 'Q', category: '半導体',
+    terminals: [{ id: 'c', label: 'コレクタ', dx: 20, dy: -40 }, { id: 'b', label: 'ベース', dx: -40, dy: 0 }, { id: 'e', label: 'エミッタ', dx: 20, dy: 40 }],
+    defaultRotation: 0,
+    params: [
+      { type: 'number', key: 'beta', label: '直流電流増幅率 β', unit: '', default: 100, min: 5, max: 2000, slider: { min: 20, max: 500, scale: 'linear', step: 5 } },
+      { type: 'number', key: 'baseVoltage', label: 'ベース・エミッタ電圧(1 mA、27 ℃)', unit: 'V', default: 0.65, min: 0.3, max: 1.2, slider: { min: 0.5, max: 0.8, scale: 'linear', step: 0.01 } },
+      { type: 'number', key: 'earlyVoltage', label: 'アーリー電圧(0で無視)', unit: 'V', default: 0, min: 0, max: 1000, slider: { min: 0, max: 200, scale: 'linear', step: 5 } },
+      { type: 'number', key: 'temperature', label: '温度', unit: '℃', default: 27, min: -55, max: 150, slider: { min: -20, max: 120, scale: 'linear', step: 1 } },
+    ],
+    principle: 'ベースとエミッタの間の電圧で、エミッタから注入されるキャリアの量が変わる。薄いベースを通り抜けたキャリアがコレクタに集まり、大きな電流になる。',
+    mathModel: 'I_C = I_S\\left(e^{V_{BE}/V_T}-e^{V_{BC}/V_T}\\right),\\qquad I_B \\approx \\frac{I_C}{\\beta}\\ (\\text{活性領域})',
+    purpose: '信号の増幅、小さな電流による大きな電流の開閉。',
+    validRange: 'β = 5～2000、-55～150 ℃。エバース・モルのモデルが成り立つ、中程度の電流の範囲。',
+    simplification: '接合容量、端子の直列抵抗、大電流でのβの低下、βの温度変化、降伏、自己発熱、定格を無視する。逆方向のβは1とする。応答は無限に速い。遮断中の漏れ電流は接合ごとに100 GΩの抵抗で表す。',
+    misconception: 'トランジスタが電流を生み出すのではない。コレクタ電流のエネルギーは電源から供給され、トランジスタは流れる量を調節している。',
+    relatedWorlds: ['W06', 'W07', 'W09'],
+  },
+  pnp: {
+    kind: 'pnp', nameJa: 'PNPトランジスタ', nameEn: 'PNP transistor', prefix: 'Q', category: '半導体',
+    terminals: [{ id: 'c', label: 'コレクタ', dx: 20, dy: 40 }, { id: 'b', label: 'ベース', dx: -40, dy: 0 }, { id: 'e', label: 'エミッタ', dx: 20, dy: -40 }],
+    defaultRotation: 0,
+    params: [
+      { type: 'number', key: 'beta', label: '直流電流増幅率 β', unit: '', default: 100, min: 5, max: 2000, slider: { min: 20, max: 500, scale: 'linear', step: 5 } },
+      { type: 'number', key: 'baseVoltage', label: 'ベース・エミッタ電圧(1 mA、27 ℃)', unit: 'V', default: 0.65, min: 0.3, max: 1.2, slider: { min: 0.5, max: 0.8, scale: 'linear', step: 0.01 } },
+      { type: 'number', key: 'earlyVoltage', label: 'アーリー電圧(0で無視)', unit: 'V', default: 0, min: 0, max: 1000, slider: { min: 0, max: 200, scale: 'linear', step: 5 } },
+      { type: 'number', key: 'temperature', label: '温度', unit: '℃', default: 27, min: -55, max: 150, slider: { min: -20, max: 120, scale: 'linear', step: 1 } },
+    ],
+    principle: 'ベースとエミッタの間の電圧で、エミッタから注入されるキャリアの量が変わる。薄いベースを通り抜けたキャリアがコレクタに集まり、大きな電流になる。PNPでは、電圧と電流の向きがすべてNPNと逆になる。',
+    mathModel: 'I_C = I_S\\left(e^{V_{BE}/V_T}-e^{V_{BC}/V_T}\\right),\\qquad I_B \\approx \\frac{I_C}{\\beta}\\ (\\text{活性領域})',
+    purpose: '信号の増幅、小さな電流による大きな電流の開閉。',
+    validRange: 'β = 5～2000、-55～150 ℃。エバース・モルのモデルが成り立つ、中程度の電流の範囲。',
+    simplification: '接合容量、端子の直列抵抗、大電流でのβの低下、βの温度変化、降伏、自己発熱、定格を無視する。逆方向のβは1とする。応答は無限に速い。遮断中の漏れ電流は接合ごとに100 GΩの抵抗で表す。',
+    misconception: 'トランジスタが電流を生み出すのではない。コレクタ電流のエネルギーは電源から供給され、トランジスタは流れる量を調節している。',
+    relatedWorlds: ['W06', 'W07', 'W09'],
+  },
+  nmos: {
+    kind: 'nmos', nameJa: 'NチャネルMOSFET', nameEn: 'N-channel MOSFET', prefix: 'M', category: '半導体',
+    terminals: [{ id: 'd', label: 'ドレイン', dx: 20, dy: -40 }, { id: 'g', label: 'ゲート', dx: -40, dy: 0 }, { id: 's', label: 'ソース', dx: 20, dy: 40 }],
+    defaultRotation: 0,
+    params: [
+      { type: 'number', key: 'threshold', label: 'しきい値電圧(大きさ)', unit: 'V', default: 2, min: 0.1, max: 20, slider: { min: 0.5, max: 5, scale: 'linear', step: 0.1 } },
+      { type: 'number', key: 'transconductance', label: '素子定数 K', unit: 'A/V²', default: 0.02, min: 1e-06, max: 100, slider: { min: 0.0001, max: 1, scale: 'log' } },
+      { type: 'number', key: 'lambda', label: 'チャネル長変調係数 λ', unit: '1/V', default: 0, min: 0, max: 1, slider: { min: 0, max: 0.1, scale: 'linear', step: 0.005 } },
+    ],
+    principle: '絶縁されたゲートの電圧で、ドレインとソースの間に電流の通り道(チャネル)を作る。ゲートには直流電流が流れない。',
+    mathModel: '\\text{飽和: } I_D = \\tfrac{K}{2}(V_{GS}-V_T)^2,\\quad \\text{線形: } I_D = K\\left[(V_{GS}-V_T)V_{DS}-\\tfrac{1}{2}V_{DS}^2\\right]',
+    purpose: '少ない電力での電流の開閉、増幅、論理回路。',
+    validRange: 'しきい値電圧0.1～20 V。基板をソースにつないだ、長いチャネルの素子。',
+    simplification: 'ゲートの容量、ボディダイオード、基板効果、速度飽和、しきい値以下の電流、温度変化、降伏、定格を無視する。応答は無限に速い。遮断中の漏れ電流は1 GΩの抵抗で表す。',
+    misconception: 'MOSFETの飽和領域は、電流がほぼ一定になる領域を指す。バイポーラトランジスタの飽和領域(完全に導通した状態)とは意味が違う。',
+    relatedWorlds: ['W06', 'W07', 'W09', 'W12'],
+  },
+  pmos: {
+    kind: 'pmos', nameJa: 'PチャネルMOSFET', nameEn: 'P-channel MOSFET', prefix: 'M', category: '半導体',
+    terminals: [{ id: 'd', label: 'ドレイン', dx: 20, dy: 40 }, { id: 'g', label: 'ゲート', dx: -40, dy: 0 }, { id: 's', label: 'ソース', dx: 20, dy: -40 }],
+    defaultRotation: 0,
+    params: [
+      { type: 'number', key: 'threshold', label: 'しきい値電圧(大きさ)', unit: 'V', default: 2, min: 0.1, max: 20, slider: { min: 0.5, max: 5, scale: 'linear', step: 0.1 } },
+      { type: 'number', key: 'transconductance', label: '素子定数 K', unit: 'A/V²', default: 0.02, min: 1e-06, max: 100, slider: { min: 0.0001, max: 1, scale: 'log' } },
+      { type: 'number', key: 'lambda', label: 'チャネル長変調係数 λ', unit: '1/V', default: 0, min: 0, max: 1, slider: { min: 0, max: 0.1, scale: 'linear', step: 0.005 } },
+    ],
+    principle: '絶縁されたゲートの電圧で、ドレインとソースの間に電流の通り道(チャネル)を作る。ゲートには直流電流が流れない。Pチャネルでは、電圧と電流の向きがすべてNチャネルと逆になる。',
+    mathModel: '\\text{飽和: } I_D = \\tfrac{K}{2}(V_{GS}-V_T)^2,\\quad \\text{線形: } I_D = K\\left[(V_{GS}-V_T)V_{DS}-\\tfrac{1}{2}V_{DS}^2\\right]',
+    purpose: '少ない電力での電流の開閉、増幅、論理回路。',
+    validRange: 'しきい値電圧0.1～20 V。基板をソースにつないだ、長いチャネルの素子。',
+    simplification: 'ゲートの容量、ボディダイオード、基板効果、速度飽和、しきい値以下の電流、温度変化、降伏、定格を無視する。応答は無限に速い。遮断中の漏れ電流は1 GΩの抵抗で表す。',
+    misconception: 'MOSFETの飽和領域は、電流がほぼ一定になる領域を指す。バイポーラトランジスタの飽和領域(完全に導通した状態)とは意味が違う。',
+    relatedWorlds: ['W06', 'W07', 'W09', 'W12'],
+  },
+  opamp: {
+    kind: 'opamp', nameJa: 'オペアンプ', nameEn: 'Operational amplifier', prefix: 'U', category: 'アナログ',
+    terminals: [{ id: 'o', label: '出力', dx: 40, dy: 0 }, { id: 'p', label: '+入力(非反転入力)', dx: -40, dy: 20 }, { id: 'm', label: '-入力(反転入力)', dx: -40, dy: -20 }],
+    defaultRotation: 0,
+    params: [
+      { ...IDEAL_PARAM('モデル'), default: false, onLabel: '理想(利得が無限大)', offLabel: '非理想(利得、帯域、出力範囲が有限)' },
+      { type: 'number', key: 'gain', label: '開ループ利得', unit: '', default: 100000.0, min: 1, max: 100000000.0, slider: { min: 100.0, max: 10000000.0, scale: 'log' } },
+      { type: 'number', key: 'bandwidth', label: '利得帯域幅積', unit: 'Hz', default: 1000000.0, min: 1, max: 10000000000.0, slider: { min: 10000.0, max: 100000000.0, scale: 'log' } },
+      { type: 'number', key: 'slewRate', label: 'スルーレート', unit: 'V/s', default: 500000.0, min: 1, max: 1000000000000.0, slider: { min: 10000.0, max: 100000000.0, scale: 'log' } },
+      { type: 'number', key: 'highLimit', label: '出力の上限', unit: 'V', default: 12, min: 0, max: 1000, slider: { min: 0, max: 15, scale: 'linear', step: 0.5 } },
+      { type: 'number', key: 'lowLimit', label: '出力の下限', unit: 'V', default: -12, min: -1000, max: 0, slider: { min: -15, max: 0, scale: 'linear', step: 0.5 } },
+      { type: 'number', key: 'offsetVoltage', label: '入力オフセット電圧', unit: 'V', default: 0, min: -0.1, max: 0.1, slider: { min: -0.01, max: 0.01, scale: 'linear', step: 0.0005 } },
+    ],
+    principle: '2つの入力の電位差を、非常に大きな倍率で増幅する。出力を-入力へ戻す(負帰還)と、入力の差がほぼ0になるように出力が決まる。',
+    mathModel: 'v_o = A(v_+-v_-)\\ (V_L\\le v_o\\le V_H),\\qquad \\text{理想: } v_+=v_-,\\ i_\\pm=0',
+    purpose: '増幅、加算、積分、比較、発振、センサー信号の処理。',
+    validRange: '負帰還をかけた増幅回路と、非理想モデルでの比較器・発振回路。',
+    simplification: '電源端子を省略し、出力範囲を直接指定する。出力は接地を基準とする。入力電流、出力抵抗、最大出力電流、雑音、同相信号の影響を無視する。周波数特性は1次遅れとみなす。',
+    misconception: '2つの入力の電位がいつも等しいわけではない。負帰還がかかり、出力が上限や下限に達していないときだけ、ほぼ等しくなる。',
+    relatedWorlds: ['W07', 'W14'],
   },
   ground: {
     kind: 'ground',
@@ -410,10 +572,9 @@ export const COMPONENT_LIBRARY: Record<ComponentKind, ComponentSpec> = {
 
 /** 将来の実装候補。操作可能な部品とは別に「未実装」と表示する。 */
 export const PLANNED_COMPONENTS: ReadonlyArray<{ category: string; names: string[]; phase: number }> = [
-  { category: '受動素子', names: ['可変抵抗'], phase: 4 },
-  { category: '信号源', names: ['交流電圧源', 'パルス電圧源'], phase: 4 },
-  { category: '半導体', names: ['ダイオード', 'トランジスタ', 'MOSFET'], phase: 6 },
-  { category: 'アナログ・デジタル', names: ['オペアンプ', '論理ゲート', 'フリップフロップ'], phase: 7 },
+  { category: '受動素子', names: ['可変抵抗'], phase: 7 },
+  { category: '信号源', names: ['パルス電圧源'], phase: 7 },
+  { category: 'デジタル', names: ['論理ゲート', 'フリップフロップ'], phase: 7 },
   { category: '電気機器', names: ['変圧器', 'DCモーター', '仮想バッテリー'], phase: 9 },
 ];
 
@@ -437,3 +598,17 @@ export function validateParam(spec: ParamSpec, value: ParamValue | undefined): s
 }
 
 export const numParam = (c: CircuitComponent, key: string): number => c.params[key] as number;
+
+/** 部品定数の単位。数値でない項目ではnull。 */
+export function paramUnit(kind: ComponentKind, key: string): Unit | null {
+  const spec = COMPONENT_LIBRARY[kind].params.find((p) => p.key === key);
+  return spec?.type === 'number' ? spec.unit : null;
+}
+
+/** 選んだモデルで使われる定数か。使わない定数は、画面に出さず、掃引の対象にもしない。 */
+export function isParamUsed(c: Pick<CircuitComponent, 'kind' | 'params'>, key: string): boolean {
+  if (c.kind === 'led') return key !== 'onResistance' || c.params.exponential !== true;
+  if (c.kind === 'diode') return !['ideality', 'temperature'].includes(key) || c.params.exponential === true;
+  if (c.kind === 'opamp') return key === 'ideal' || c.params.ideal !== true;
+  return true;
+}

@@ -11,7 +11,7 @@ export type LinearSolveResult =
 /** この未知数数までは逆行列から条件数を直接求め、超える場合は試験ベクトルで下限を推定する。 */
 const EXACT_CONDITION_LIMIT = 120;
 
-export function solveLinear(matrix: ReadonlyArray<Float64Array>, rhs: Float64Array): LinearSolveResult {
+export function solveLinear(matrix: ReadonlyArray<Float64Array>, rhs: Float64Array, { condition = true }: { condition?: boolean } = {}): LinearSolveResult {
   const n = rhs.length;
   if (n === 0) return { ok: true, x: new Float64Array(0), conditionEstimate: 1 };
 
@@ -93,7 +93,7 @@ export function solveLinear(matrix: ReadonlyArray<Float64Array>, rhs: Float64Arr
     if (!Number.isFinite(x[i]!)) return { ok: false, reason: 'singular' };
   }
 
-  return { ok: true, x, conditionEstimate: estimateCondition(scaled, substitute) };
+  return { ok: true, x, conditionEstimate: condition ? estimateCondition(scaled, substitute) : 1 };
 }
 
 /** 1ノルムの条件数。 */

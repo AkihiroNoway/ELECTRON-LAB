@@ -28,6 +28,7 @@ features(画面) → assessment(判定) → engine(物理計算)
 1. `circuit/netlist.ts` 配線を素集合データ構造でまとめ、導線でつながった端子を1つの節点にする。
 2. `dc/solveNetlist.ts` 回路を電流の通り道ごとに分け、解けない構造を調べてから、MNAの連立方程式を作って解く。
    LEDがある場合は、`dc/solveWithLeds.ts`が導通と非導通の組合せごとに解き、矛盾しない解が1つに決まるときだけ採用する。
+   半導体とオペアンプがあるときは、`nonlinear/devices.ts`の特性式を使って反復する。`dc/operatingPoint.ts`は、求めた動作点の安定性を`nonlinear/stability.ts`で確かめる。
 3. `solver/linear.ts` 行と列の大きさをそろえ、部分ピボット選択付きLU分解と1回の反復改良で解く。
 4. 解とは別に、部品の電流からKCLと電力収支を計算し、合わなければ結果を拒否する。
 5. `dc/simulate.ts` 測定器の読みと、学習者向けの診断を作る。
@@ -38,6 +39,31 @@ features(画面) → assessment(判定) → engine(物理計算)
 
 画面は、計算済みの結果から時刻を選んで表示します。`sampleAt`と`snapshot`が、ある時刻の状態を直流解析と同じ形にするため、回路図、測定記録、判定の処理は直流と共通です。再生の時刻は`features/laboratory/timeStore.ts`が持ち、回路のデータには含めません。
 
+## 交流の定常計算
+
+`ac/simulateAc.ts`が、周波数ごとに複素数の節点方程式を解きます。結果の`AcResult`は、周波数ごとのフェーザ(振幅と偏角)と直流成分を持ちます。
+
+- `effectiveState`は実効値を、直流解析と同じ形にします。回路図、測定記録、判定の処理はこの形で共通です。実効値は足し算できないため、電流の流れの表示には、フェーザから求めた瞬時値を使います。
+- `simulateSteady`は、十分に時間がたった後の状態の入口です。交流電源があれば実効値、なければ直流の値を返します。決まった時刻に切り替わるスイッチは、切替え後の状態で計算します。
+- 実効値で記録した行は`params['t.rms']`が真になり、表とグラフでは瞬時値と別の列になります。
+
+## 特性曲線
+
+`nonlinear/characteristic.ts`が、素子の特性曲線と直流の負荷線を求めます。負荷線は、素子を電流源に置き換え、電流を変えながら残りの回路を解いた結果です。回路の形を限定しません。
+
+3端子の部品では、`ElementState`の`v`と`i`がコレクタ(ドレイン、オペアンプの出力)側、`control`がベース(ゲート、入力の差)側を表します。
+
+## 電磁気学の計算
+
+`engine/electromagnetism/`は回路の計算から独立しています。
+
+- `static.ts` 点電荷と直線電流の場、力、電束。`motion.ts` 荷電粒子、磁石とコイル、発電機、電磁波。`contours.ts` 等高線と力線。
+- `scene.ts` 実験1つを`FieldScene`(種類、条件、物体の配列)で表し、`measureScene`が測定値を返します。条件の範囲、使った式、無視した現象も、種類ごとにここで定義します。値を決められないときは`null`と理由を返します。
+
+PN接合は`engine/semiconductor/junction.ts`で計算し、同じ`FieldScene`の1種類として扱います。
+
+画面は`features/fields/`です。測定記録、グラフ、比較、再生の操作は、回路の実験室と同じ部品を使います。ミッションの手順は、回路(`circuit`)と場の実験(`scene`)のどちらかを持ち、1つのミッションに両方の手順を含められます。
+
 ## 配線の描画
 
 `features/laboratory/geometry.ts`が、部品を避ける直角の経路を探します。描画だけの処理で、電気的な接続に影響しません。配線が80本を超えると、応答を優先して単純なL字にします。導線ごとの電流は`circuit/wireCurrents.ts`が求めます。導線だけの閉路では配分が決まらないため、全導線の抵抗が等しいと仮定した表示専用の値です。
@@ -47,6 +73,7 @@ features(画面) → assessment(判定) → engine(物理計算)
 | 概念 | 実装 |
 |---|---|
 | Component、Terminal、Wire、Circuit | `engine/circuit/types.ts`、`library.ts` |
+| ElectricField、MagneticFieldなどの実験 | `engine/electromagnetism/scene.ts`の`FieldScene` |
 | Node | 保存しない。配線から毎回求める |
 | SimulationResult | `engine/circuit/types.ts` |
 | World、LearningObjective、Prerequisite、Mission、Hint、Assessment | `content/schema.ts` |
@@ -71,7 +98,7 @@ features(画面) → assessment(判定) → engine(物理計算)
 
 ## 保存データの互換性
 
-現在の書き出し形式は版3です。版2ではLED、`hidden`、`fault`、故障診断の解答を追加しました。版3ではコンデンサ、コイル、計算する時間、スイッチの切替え時刻を追加しました。古い版のスイッチには「切り替えない」を補い(`storage/migrate.ts`)、ほかの値は変えません。端末内のデータベースも同じ関数で移行します。
+現在の書き出し形式は版6です。版2ではLED、`hidden`、`fault`、故障診断の解答を追加しました。版3ではコンデンサ、コイル、計算する時間、スイッチの切替え時刻を追加しました。版4では交流電源と、測定記録の位相を追加しました。版5では場の実験と、その測定値を追加しました。版6では半導体とオペアンプ、LEDのモデルの選択を追加し、古いLEDには定電圧降下モデルを補います。古い版のスイッチには「切り替えない」を補い(`storage/migrate.ts`)、ほかの値は変えません。端末内のデータベースも同じ関数で移行します。
 
 回路は`schemaVersion`、書き出したJSONは`version`を持ちます。新しい版のデータは読み込まずに理由を示します。形式を変えるときは`storage/backup.ts`の`MIGRATIONS`に変換関数を加えます。読込みは追加と上書きだけで、既存のデータを削除しません。
 

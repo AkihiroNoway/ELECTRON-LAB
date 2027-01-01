@@ -1,7 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { href } from '../../app/router';
 import { useStudyTimer } from '../../app/useStudyTimer';
+import { useWorkingCopy } from '../../app/useWorkingCopy';
 import { FormulaCard } from '../../components/FormulaCard';
 import { InlineText, RichText } from '../../components/Math';
 import { formulaById } from '../../content/formulas';
@@ -11,14 +12,16 @@ import { WORLDS } from '../../content/worlds';
 import { newProgress, updateProgress } from '../../storage/actions';
 import { db } from '../../storage/db';
 import type { MissionProgress } from '../../storage/types';
+import { FieldShell } from '../fields/FieldShell';
+import { emptyScene, useField } from '../fields/store';
 import { LabShell } from '../laboratory/LabShell';
 import { emptyDocument, useLab, type Restriction } from '../laboratory/store';
 import { StepPanel } from './StepPanel';
 
-/** この手順で使う回路を定義している手順。回路を指定しない手順は、直前の回路を引き継ぐ。 */
-export function circuitOwner(mission: Mission, stepId: string): MissionStep | undefined {
+/** この手順で使う回路か場の実験を定義している手順。どちらも指定しない手順は、直前のものを引き継ぐ。 */
+export function workspaceOwner(mission: Mission, stepId: string): MissionStep | undefined {
   const index = mission.steps.findIndex((s) => s.id === stepId);
-  return mission.steps.slice(0, index + 1).reverse().find((s) => s.circuit);
+  return mission.steps.slice(0, index + 1).reverse().find((s) => s.circuit ?? s.scene);
 }
 
 const restrictionOf = (step: MissionStep): Restriction =>
@@ -44,59 +47,12 @@ type Tab = 'task' | 'explanation';
 
 function MissionWorkspace({ mission, progress, step }: { mission: Mission; progress: MissionProgress; step: MissionStep }) {
   const [tab, setTab] = useState<Tab>('task');
-  const owner = circuitOwner(mission, step.id);
-  const ownerId = owner?.id ?? null;
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let ready = false;
-    const save = () => {
-      timer = undefined;
-      const { doc } = useLab.getState();
-      if (ownerId) void updateProgress(mission, (p) => ({ circuits: { ...p.circuits, [ownerId]: doc } }));
-    };
-    const open = async () => {
-      const latest = (await db.progress.get(mission.id)) ?? newProgress(mission, Date.now());
-      if (cancelled) return;
-      const original = mission.steps.find((s) => s.id === ownerId)?.circuit;
-      useLab.getState().load((ownerId && latest.circuits[ownerId]) || original || emptyDocument(), restrictionOf(step));
-      ready = true;
-    };
-    void open();
-    const unsubscribe = useLab.subscribe((s, previous) => {
-      if (!ready || s.doc === previous.doc) return;
-      clearTimeout(timer);
-      timer = setTimeout(save, 400);
-    });
-    return () => {
-      unsubscribe();
-      cancelled = true;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        save();
-      }
-    };
-    // 回路の読込みは、使う回路が変わったときだけ行う。
-  }, [mission, ownerId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => useLab.getState().setRestriction(restrictionOf(step)), [step]);
-
-  const resetCircuit = () => {
-    if (owner?.circuit) useLab.getState().change(() => structuredClone(owner.circuit!));
-  };
-
+  const Workspace = workspaceOwner(mission, step.id)?.scene ? FieldWorkspace : CircuitWorkspace;
   return (
-    <LabShell
-      context={mission.id}
-      stepId={step.id}
+    <Workspace
+      mission={mission}
+      step={step}
       conceal={step.type === 'predict' && !step.questions.every((q) => progress.predictions[`${step.id}:${q.id}`])}
-      toolbar={
-        <>
-          <span className="divider" />
-          <button type="button" onClick={resetCircuit} title="元に戻すで取り消せます">初期回路に戻す</button>
-        </>
-      }
       left={<StepList mission={mission} progress={progress} current={step.id} />}
       right={
         <section aria-label="課題">
@@ -115,6 +71,70 @@ function MissionWorkspace({ mission, progress, step }: { mission: Mission; progr
           )}
         </section>
       }
+    />
+  );
+}
+
+interface WorkspaceProps {
+  mission: Mission;
+  step: MissionStep;
+  conceal: boolean;
+  left: ReactNode;
+  right: ReactNode;
+}
+
+function CircuitWorkspace({ mission, step, conceal, left, right }: WorkspaceProps) {
+  const owner = workspaceOwner(mission, step.id);
+  const ownerId = owner?.id ?? null;
+
+  useWorkingCopy(`${mission.id}/${ownerId}`, {
+    open: async (cancelled) => {
+      const latest = (await db.progress.get(mission.id)) ?? newProgress(mission, Date.now());
+      if (!cancelled()) useLab.getState().load((ownerId && latest.circuits[ownerId]) || owner?.circuit || emptyDocument(), restrictionOf(step));
+    },
+    subscribe: (changed) => useLab.subscribe((s, previous) => s.doc !== previous.doc && changed()),
+    save: () => {
+      const { doc } = useLab.getState();
+      if (ownerId) void updateProgress(mission, (p) => ({ circuits: { ...p.circuits, [ownerId]: doc } }));
+    },
+  });
+
+  useEffect(() => useLab.getState().setRestriction(restrictionOf(step)), [step]);
+
+  const reset = () => {
+    if (owner?.circuit) useLab.getState().change(() => structuredClone(owner.circuit!));
+  };
+  return (
+    <LabShell
+      context={mission.id} stepId={step.id} conceal={conceal} left={left} right={right}
+      toolbar={<><span className="divider" /><button type="button" onClick={reset} title="元に戻すで取り消せます">初期回路に戻す</button></>}
+    />
+  );
+}
+
+function FieldWorkspace({ mission, step, conceal, left, right }: WorkspaceProps) {
+  const owner = workspaceOwner(mission, step.id);
+  const ownerId = owner?.id ?? null;
+
+  useWorkingCopy(`${mission.id}/${ownerId}`, {
+    open: async (cancelled) => {
+      const latest = (await db.progress.get(mission.id)) ?? newProgress(mission, Date.now());
+      if (!cancelled()) useField.getState().load((ownerId && latest.scenes[ownerId]) || owner?.scene || emptyScene('charges'));
+    },
+    subscribe: (changed) => useField.subscribe((s, previous) => s.scene !== previous.scene && changed()),
+    save: () => {
+      const { scene } = useField.getState();
+      if (ownerId) void updateProgress(mission, (p) => ({ scenes: { ...p.scenes, [ownerId]: scene } }));
+    },
+  });
+
+  const reset = () => {
+    if (owner?.scene) useField.getState().change(() => structuredClone(owner.scene!));
+  };
+  return (
+    <FieldShell
+      context={mission.id} stepId={step.id} conceal={conceal} left={left} right={right}
+      toolbar={<><span className="divider" /><button type="button" onClick={reset} title="元に戻すで取り消せます">初期条件に戻す</button></>}
     />
   );
 }

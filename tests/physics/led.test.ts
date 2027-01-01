@@ -95,7 +95,7 @@ describe('定電圧降下モデルのLED', () => {
     expect(codes(single(5, 100))).toContain('LED_OVER_CURRENT');
     expect(codes(single(5, 150))).not.toContain('LED_OVER_CURRENT');
     const s = simulateDc(circuit([OM('OM1'), R('R1', 100), LED('D1')], [['OM1.p', 'R1.a'], ['R1.b', 'D1.a'], ['D1.k', 'OM1.n']]));
-    expect(s.ohmReadings.OM1).toEqual({ status: 'invalid', reason: 'LEDがつながっています' });
+    expect(s.ohmReadings.OM1).toEqual({ status: 'invalid', reason: 'LEDかダイオードがつながっています' });
   });
 
   it('LEDの数の上限を超えたら、計算せずに知らせる', () => {

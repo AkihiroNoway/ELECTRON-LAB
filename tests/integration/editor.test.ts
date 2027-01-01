@@ -3,7 +3,9 @@ import { PRESETS } from '../../src/content/presets';
 import { simulateDc as simulate } from '../../src/engine/dc/simulate';
 import { computeWireCurrents } from '../../src/engine/circuit/wireCurrents';
 import { COMPONENT_LIBRARY } from '../../src/engine/circuit/library';
-import { terminalKey } from '../../src/engine/circuit/types';
+import { settledWaveform, simulateAc } from '../../src/engine/ac/simulateAc';
+import { simulateTransient, snapshot } from '../../src/engine/transient/simulateTransient';
+import { hasAcSource, terminalKey } from '../../src/engine/circuit/types';
 import { emptyDocument, useLab } from '../../src/features/laboratory/store';
 import { junctionDots, rotate, routeWires, terminalPosition } from '../../src/features/laboratory/geometry';
 
@@ -123,7 +125,12 @@ describe('配線の描画', () => {
 
   it.each(PRESETS.map((p) => [p.id, p] as const))('%s: 導線の電流は各端子で部品の電流とつり合う', (_, preset) => {
     const doc = preset.circuit;
-    const sim = simulate(doc);
+    // 実効値は足し算できないため、交流は1周期の途中の瞬時値で調べる。
+    // 状態が切り替わる回路と発振回路には定常状態の解がないため、時間変化の途中の値で調べる。
+    const sim = ['schmitt', 'relaxation', 'wien'].includes(preset.id)
+      ? snapshot(simulateTransient(doc), doc, 0.00337)
+      : hasAcSource(doc) ? snapshot(settledWaveform(simulateAc(doc), 0.01), doc, 0.00337) : simulate(doc);
+    expect(sim.status).toBe('ok');
     const currents = computeWireCurrents(doc, sim);
     const leaving = (key: string) =>
       doc.wires.reduce((sum, w) => {
@@ -133,9 +140,12 @@ describe('配線の描画', () => {
       }, 0);
     for (const c of doc.components) {
       if (c.kind === 'ground') continue; // 接地は電流の戻り道になり得るため対象外。
-      const i = sim.elements[c.id]?.i ?? 0;
+      const s = sim.elements[c.id];
+      const i = s?.i ?? 0;
       const terminals = COMPONENT_LIBRARY[c.kind].terminals;
-      const expected = terminals.length === 2 ? [-i, i] : [0];
+      // 3端子の部品では、残りの端子(エミッタかソース)から、流れ込んだ電流の合計が出る。オペアンプの入力には流れない。
+      const control = s?.control?.i ?? 0;
+      const expected = terminals.length === 2 ? [-i, i] : c.kind === 'opamp' ? [-i, 0, 0] : terminals.length === 3 ? [-i, -control, i + control] : [0];
       terminals.forEach((t, k) => expect(leaving(terminalKey(c.id, t.id))).toBeCloseTo(expected[k]!, 9));
     }
   });

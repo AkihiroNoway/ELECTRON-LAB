@@ -29,6 +29,15 @@ export function ComponentSymbol({ component: c }: { component: Pick<CircuitCompo
           <path d="M11 0H-10M-4 -5L-11 0L-4 5" />
         </>
       );
+    case 'acsource':
+      return (
+        <>
+          <path d="M-40 0H-18M18 0H40" />
+          <circle r={18} className="fill-surface" />
+          <path transform={upright} d="M-11 0C-8 -11 -3 -11 0 0S8 11 11 0" fill="none" />
+          <text transform={`translate(-28 -9) ${upright}`} className="polarity">+</text>
+        </>
+      );
     case 'switch':
       return (
         <>
@@ -62,6 +71,53 @@ export function ComponentSymbol({ component: c }: { component: Pick<CircuitCompo
           <path d="M-12 -13V13L12 0Z" className="fill-surface" />
           <path d="M12 -13V13" />
           <path d="M-2 15L6 25M1.5 24L6 25L6 20M7 13L15 23M10.5 22L15 23L15 18" />
+        </>
+      );
+    case 'diode':
+    case 'zener':
+      return (
+        <>
+          <rect x={-12} y={-13} width={24} height={26} className="fill-surface" stroke="none" />
+          <path d="M-40 0H-12M12 0H40" />
+          <path d="M-12 -13V13L12 0Z" className="fill-surface" />
+          <path d={c.kind === 'diode' ? 'M12 -13V13' : 'M6 -17L12 -13V13L18 17'} fill="none" />
+        </>
+      );
+    case 'npn':
+    case 'pnp': {
+      // エミッタはNPNで下、PNPで上。矢印は、順方向の電流の向きを示す。
+      const e = c.kind === 'npn' ? 1 : -1;
+      return (
+        <>
+          <circle cx={4} r={25} className="fill-surface" />
+          <path d="M-40 0H-6" />
+          <path d="M-6 -14V14" className="thick-line" />
+          <path d="M-6 -6L20 -20V-40M-6 6L20 20V40" fill="none" />
+          <path d={e === 1 ? 'M7 17L15 17.3L10.5 10.8' : 'M7.5 -8.5L0 -9.3L4.2 -15.8'} fill="none" />
+        </>
+      );
+    }
+    case 'nmos':
+    case 'pmos': {
+      const s = c.kind === 'nmos' ? 1 : -1;
+      return (
+        <>
+          <circle cx={4} r={25} className="fill-surface" />
+          <path d="M-40 0H-12M-12 -13V13" />
+          <path d="M-5 -16V-8M-5 -4V4M-5 8V16" className="thick-line" />
+          <path d="M-5 -12H20V-40M-5 12H20V40" fill="none" />
+          <path d={`M-5 0H12V${12 * s}`} fill="none" />
+          <path d={s === 1 ? 'M4 -4L-3 0L4 4' : 'M3 -4L10 0L3 4'} fill="none" />
+        </>
+      );
+    }
+    case 'opamp':
+      return (
+        <>
+          <path d="M-40 -20H-28M-40 20H-28M30 0H40" />
+          <path d="M-28 -36V36L30 0Z" className="fill-surface" />
+          <text transform={`translate(-18 -15) ${upright}`} className="polarity">-</text>
+          <text transform={`translate(-18 25) ${upright}`} className="polarity">+</text>
         </>
       );
     case 'ammeter':

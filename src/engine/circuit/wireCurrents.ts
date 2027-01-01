@@ -1,6 +1,17 @@
 import { solveLinear } from '../solver/linear';
 import { COMPONENT_LIBRARY } from './library';
-import { terminalKey, type CircuitDocument, type SimulationResult } from './types';
+import { terminalKey, type CircuitDocument, type ComponentKind, type ElementState, type SimulationResult } from './types';
+
+/** 各端子から部品へ流れ込む電流。端子の並びは部品の定義と同じ。 */
+export function terminalCurrents(kind: ComponentKind, state: ElementState | undefined): number[] {
+  const count = COMPONENT_LIBRARY[kind].terminals.length;
+  const i = state?.i ?? 0;
+  if (count === 2) return [i, -i];
+  // オペアンプの出力電流は、図にない電源端子から供給され、接地へ戻るものとして扱う。
+  if (kind === 'opamp') return [i, 0, 0];
+  if (count === 3) return [i, state?.control?.i ?? 0, -i - (state?.control?.i ?? 0)];
+  return Array.from({ length: count }, () => 0);
+}
 
 /**
  * 各配線を流れる電流(fromからtoの向きを正)を求める。
@@ -16,11 +27,7 @@ export function computeWireCurrents(doc: CircuitDocument, sim: SimulationResult)
   const groundTerminals = new Set<string>();
   for (const c of doc.components) {
     const terminals = COMPONENT_LIBRARY[c.kind].terminals;
-    const i = sim.elements[c.id]?.i ?? 0;
-    if (terminals.length === 2) {
-      injection.set(terminalKey(c.id, terminals[0]!.id), -i);
-      injection.set(terminalKey(c.id, terminals[1]!.id), i);
-    }
+    terminalCurrents(c.kind, sim.elements[c.id]).forEach((i, k) => injection.set(terminalKey(c.id, terminals[k]!.id), -i));
     if (c.kind === 'ground') groundTerminals.add(terminalKey(c.id, 'g'));
   }
 

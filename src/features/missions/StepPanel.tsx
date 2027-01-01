@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { compareWithHypotheses, judgeDiagnosis, mergeFindings, remaining, type Findings } from '../../assessment/diagnosis';
-import { evaluateDesign, evaluateObserve, simulateQuestion, type DesignResult } from '../../assessment/evaluate';
+import { evaluateDesign, evaluateFieldDesign, evaluateObserve, simulateQuestion, type DesignResult } from '../../assessment/evaluate';
 import { ChoiceQuestion } from '../../components/ChoiceQuestion';
 import { InlineText, RichText } from '../../components/Math';
 import { NumericQuestion } from '../../components/NumericQuestion';
@@ -13,6 +13,8 @@ import { evaluateAnswer } from '../../assessment/evaluate';
 import { answerFields, markDone, recordAttempt, updateProgress } from '../../storage/actions';
 import { db } from '../../storage/db';
 import type { Confidence, MissionProgress } from '../../storage/types';
+import { FIELD_KINDS } from '../../engine/electromagnetism/scene';
+import { useField } from '../fields/store';
 import { useLab } from '../laboratory/store';
 
 interface PanelProps<T extends MissionStep = MissionStep> {
@@ -58,6 +60,7 @@ function StepContent({ mission, step, progress }: PanelProps) {
     case 'predict': return <Predict mission={mission} step={step} progress={progress} />;
     case 'compare': return <Compare mission={mission} step={step} progress={progress} />;
     case 'design': return <Design mission={mission} step={step} progress={progress} />;
+    case 'fieldDesign': return <FieldDesign mission={mission} step={step} progress={progress} />;
     case 'numeric': return <Numeric mission={mission} step={step} progress={progress} />;
     case 'choice': return <Choice mission={mission} step={step} progress={progress} />;
     case 'diagnose': return <Diagnose mission={mission} step={step} progress={progress} />;
@@ -69,7 +72,7 @@ const HINT_NAMES = ['観察する場所', '関係する物理量', '使う法則
 
 function Hints({ mission, step, progress }: PanelProps) {
   const level = progress.hints[step.id] ?? 0;
-  const solution = step.type === 'design' && level === 5 ? step : null;
+  const solution = (step.type === 'design' || step.type === 'fieldDesign') && level === 5 ? step : null;
   return (
     <section className="hints" aria-label="ヒント">
       <h3>ヒント</h3>
@@ -90,7 +93,7 @@ function Hints({ mission, step, progress }: PanelProps) {
   );
 }
 
-function DesignSolution({ step }: { step: StepOf<'design'> }) {
+function DesignSolution({ step }: { step: StepOf<'design' | 'fieldDesign'> }) {
   return (
     <div className="hint">
       <strong>模範設計</strong>
@@ -251,51 +254,84 @@ function Design({ mission, step, progress }: PanelProps<StepOf<'design'>>) {
     });
     if (value.passed) await markDone(mission, step.id);
   };
-  const stale = result !== null && result.doc !== doc;
 
   return (
     <>
       <h3>要求仕様</h3>
       <ul>{step.requirements.map((r) => <li key={r}>{r}</li>)}</ul>
       <button type="button" className="primary" onClick={judge}>この設計を判定する</button>
-      {result && (
-        <div className={`design-result${stale ? ' stale' : ''}`} role="status">
-          <p className={`feedback ${result.value.passed ? 'good' : 'retry'}`}>
-            <strong>{result.value.passed ? '合格: すべての条件を満たしています。' : '未達成の条件があります。'}</strong>
-            {stale && ' (回路を変更したため、再判定が必要です)'}
-          </p>
-          {result.value.conditions.map((c) => (
-            <div key={c.label}>
-              <h4>試験条件: {c.label}</h4>
-              {c.circuitError ? (
-                <p className="error-text">回路を解析できません。{c.circuitError}</p>
-              ) : (
-                <table>
-                  <thead><tr><th>項目</th><th>結果</th><th>要求</th><th>判定</th></tr></thead>
-                  <tbody>
-                    {c.checks.map((r) => (
-                      <tr key={r.label}>
-                        <th scope="row">{r.label}</th><td className="num">{r.actual}</td><td>{r.required}</td>
-                        <td className={r.passed ? 'pass' : 'fail'}>{r.passed ? '合格' : '不合格'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          ))}
-          {result.value.metrics.length > 0 && (
-            <>
-              <h4>参考値(合否には影響しません)</h4>
-              <dl className="readouts">
-                {result.value.metrics.map((m) => <div key={m.label}><dt>{m.label}</dt><dd>{m.value}</dd></div>)}
-              </dl>
-            </>
-          )}
-          {result.value.passed && <DesignSolution step={step} />}
-        </div>
-      )}
+      {result && <DesignOutcome step={step} result={result.value} stale={result.doc !== doc} subject="回路" />}
     </>
+  );
+}
+
+function FieldDesign({ mission, step, progress }: PanelProps<StepOf<'fieldDesign'>>) {
+  const scene = useField((s) => s.scene);
+  const [result, setResult] = useState<{ scene: typeof scene; value: DesignResult } | null>(null);
+
+  const judge = async () => {
+    const value = evaluateFieldDesign(step, scene);
+    setResult({ scene, value });
+    const kind = FIELD_KINDS[scene.kind];
+    await recordAttempt({
+      missionId: mission.id, stepId: step.id, itemId: 'design', type: 'design',
+      input: [
+        ...kind.params.filter((p) => !scene.locked.includes(p.key)).map((p) => `${p.label} ${formatSI(scene.params[p.key]!, p.unit)}`),
+        ...scene.bodies.map((b) => `${b.label} ${formatSI(b.value, kind.body!.unit)} (${formatSI(b.x, 'm')}, ${formatSI(b.y, 'm')})`),
+      ].join('、'),
+      correct: value.passed, hintLevel: progress.hints[step.id] ?? 0, confidence: null, errorType: null, misconception: null, skills: step.skills,
+    });
+    if (value.passed) await markDone(mission, step.id);
+  };
+
+  return (
+    <>
+      <h3>要求仕様</h3>
+      <ul>{step.requirements.map((r) => <li key={r}>{r}</li>)}</ul>
+      <button type="button" className="primary" onClick={judge}>この設計を判定する</button>
+      {result && <DesignOutcome step={step} result={result.value} stale={result.scene !== scene} subject="条件" />}
+    </>
+  );
+}
+
+/** 設計の判定結果。staleなら、判定した後に内容が変わっている。 */
+function DesignOutcome({ step, result, stale, subject }: { step: StepOf<'design' | 'fieldDesign'>; result: DesignResult; stale: boolean; subject: string }) {
+  return (
+    <div className={`design-result${stale ? ' stale' : ''}`} role="status">
+      <p className={`feedback ${result.passed ? 'good' : 'retry'}`}>
+        <strong>{result.passed ? '合格: すべての条件を満たしています。' : '未達成の条件があります。'}</strong>
+        {stale && ` (${subject}を変更したため、再判定が必要です)`}
+      </p>
+      {result.conditions.map((c) => (
+        <div key={c.label}>
+          <h4>試験条件: {c.label}</h4>
+          {c.circuitError ? (
+            <p className="error-text">回路を解析できません。{c.circuitError}</p>
+          ) : (
+            <table>
+              <thead><tr><th>項目</th><th>結果</th><th>要求</th><th>判定</th></tr></thead>
+              <tbody>
+                {c.checks.map((r) => (
+                  <tr key={r.label}>
+                    <th scope="row">{r.label}</th><td className="num">{r.actual}</td><td>{r.required}</td>
+                    <td className={r.passed ? 'pass' : 'fail'}>{r.passed ? '合格' : '不合格'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
+      {result.metrics.length > 0 && (
+        <>
+          <h4>参考値(合否には影響しません)</h4>
+          <dl className="readouts">
+            {result.metrics.map((m) => <div key={m.label}><dt>{m.label}</dt><dd>{m.value}</dd></div>)}
+          </dl>
+        </>
+      )}
+      {result.passed && <DesignSolution step={step} />}
+    </div>
   );
 }
 

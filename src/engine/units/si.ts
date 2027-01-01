@@ -3,7 +3,8 @@
  * 接頭語の付与と丸めは表示の直前だけで行う。
  */
 
-export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | '';
+export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | 'Hz' | 'var' | 'VA' | '°' | 'dB'
+  | 'm' | 'm²' | 'C' | 'N' | 'N/m' | 'V/m' | 'V·m' | 'T' | 'T·m' | 'Wb' | 'A·m²' | 'm/s' | 'W/m²' | 'e' | 'u' | 'eV' | 'V/s' | 'A/V²' | '1/V' | '℃' | 'm⁻³' | 'F/m²' | '';
 
 const PREFIX_FACTORS: Record<string, number> = {
   p: 1e-12,
@@ -29,7 +30,44 @@ const DISPLAY_PREFIXES: ReadonlyArray<readonly [number, string]> = [
   [1e-12, 'p'],
 ];
 
+const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+
+/** 接頭語を付けない単位。 */
+const PLAIN_UNITS: ReadonlySet<Unit> = new Set<Unit>(['°', 'dB', 'm/s', 'm²', 'A·m²', 'e', 'u', 'A/V²', '1/V', '℃', 'm⁻³']);
+
 const UNIT_ALIASES: Record<string, Unit> = {
+  'N/m': 'N/m',
+  'V/m': 'V/m',
+  'V·m': 'V·m',
+  'T·m': 'T·m',
+  'A·m²': 'A·m²',
+  'A·m2': 'A·m²',
+  'W/m²': 'W/m²',
+  'W/m2': 'W/m²',
+  'm/s': 'm/s',
+  'V/s': 'V/s',
+  'A/V²': 'A/V²',
+  'A/V2': 'A/V²',
+  '1/V': '1/V',
+  // 入力はNFKCで正規化してから読むため、「℃」は「°C」に、「m⁻³」は「m-3」になる。
+  '°C': '℃',
+  'm-3': 'm⁻³',
+  'F/m²': 'F/m²',
+  'F/m2': 'F/m²',
+  'm²': 'm²',
+  m2: 'm²',
+  Wb: 'Wb',
+  eV: 'eV',
+  m: 'm',
+  e: 'e',
+  u: 'u',
+  // 「VA」を「A」と読み違えないよう、長い単位を先に置く。
+  VA: 'VA',
+  var: 'var',
+  Hz: 'Hz',
+  dB: 'dB',
+  '°': '°',
+  度: '°',
   V: 'V',
   A: 'A',
   W: 'W',
@@ -39,11 +77,17 @@ const UNIT_ALIASES: Record<string, Unit> = {
   s: 's',
   秒: 's',
   J: 'J',
+  C: 'C',
+  N: 'N',
+  T: 'T',
   Ω: 'Ω',
   ohm: 'Ω',
   Ohm: 'Ω',
   オーム: 'Ω',
 };
+
+/** 接頭語とも読める単位。その単位を求めているときだけ、単位として読む。 */
+const AMBIGUOUS_UNITS: ReadonlySet<string> = new Set(['m', 'e', 'u']);
 
 export type ParseResult = { ok: true; value: number } | { ok: false; error: string };
 
@@ -52,7 +96,9 @@ export type ParseResult = { ok: true; value: number } | { ok: false; error: stri
  * 大文字Mはメガ、小文字mはミリとして区別する。
  */
 export function parseQuantity(input: string, expected: Unit): ParseResult {
-  const text = input.normalize('NFKC').replace(/[\s,]/g, '').replace(/−/g, '-');
+  // 画面の表示と同じ「1×10²²」の形も、そのまま入力できるようにする。
+  const plain = input.replace(/×10([⁻⁰¹²³⁴-⁹]+)/, (_, e: string) => `e${e.replace(/./gu, (c) => (c === '⁻' ? '-' : String(SUPERSCRIPTS.indexOf(c))))}`);
+  const text = plain.normalize('NFKC').replace(/[\s,]/g, '').replace(/−/g, '-');
   if (text === '') return { ok: false, error: '値を入力してください。' };
 
   if (expected === 'Ω') {
@@ -71,7 +117,7 @@ export function parseQuantity(input: string, expected: Unit): ParseResult {
 
   let prefix = suffix;
   for (const alias of Object.keys(UNIT_ALIASES)) {
-    if (suffix.endsWith(alias)) {
+    if (suffix.endsWith(alias) && (!AMBIGUOUS_UNITS.has(alias) || expected === alias)) {
       if (UNIT_ALIASES[alias] !== expected) {
         return { ok: false, error: `単位が違います。${expected || '単位なしの数値'} で入力してください。` };
       }
@@ -80,7 +126,7 @@ export function parseQuantity(input: string, expected: Unit): ParseResult {
     }
   }
 
-  const factor = PREFIX_FACTORS[prefix];
+  const factor = expected === 'm' && prefix === 'c' ? 1e-2 : PREFIX_FACTORS[prefix];
   if (factor === undefined) {
     return { ok: false, error: `「${suffix}」は使用できない単位または接頭語です。` };
   }
@@ -96,6 +142,11 @@ const DISPLAY_ZERO = 1e-13;
 export function formatSI(value: number | null | undefined, unit: Unit, digits = 4): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '測定不能';
   const suffix = (prefix: string) => (unit === '' && prefix === '' ? '' : ` ${prefix}${unit}`);
+  if (unit === 'm⁻³' && value !== 0) {
+    const [mantissa, exponent] = value.toExponential(digits - 1).split('e') as [string, string];
+    return `${Number(mantissa)}×10${Number(exponent).toString().replace(/./gu, (c) => (c === '-' ? '⁻' : SUPERSCRIPTS[Number(c)]!))} m⁻³`;
+  }
+  if (PLAIN_UNITS.has(unit)) return `${Number(Math.abs(value) < 1e-9 ? 0 : value.toPrecision(digits))} ${unit}`;
   if (Math.abs(value) < DISPLAY_ZERO) return `0${suffix('')}`;
 
   const rounded = Number(value.toPrecision(digits));

@@ -25,7 +25,11 @@ export function equivalentResistance(source: Netlist, a: number, b: number): Equ
     for (const e of netlist.elements) {
       const [n1, n2] = [find(e.n1), find(e.n2)];
       if (e.type === 'D' && n1 !== n2 && (reachable.has(n1) || reachable.has(n2))) {
-        return { status: 'invalid', reason: 'LEDがつながっています' };
+        return { status: 'invalid', reason: 'LEDかダイオードがつながっています' };
+      }
+      const touches = [e.n1, e.n2, ...(e.type === 'N' && e.control !== null ? [e.control] : e.type === 'A' ? [e.plus, e.minus] : [])];
+      if ((e.type === 'N' || e.type === 'A') && touches.some((n) => reachable.has(find(n)))) {
+        return { status: 'invalid', reason: '半導体かオペアンプがつながっています' };
       }
       if ((e.type === 'G' || e.type === 'V') && (reachable.has(n1) || reachable.has(n2))) reachable.add(n1).add(n2);
     }

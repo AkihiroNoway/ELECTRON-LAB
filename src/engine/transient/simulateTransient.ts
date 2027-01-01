@@ -1,11 +1,20 @@
-import type { Netlist, StaticElement } from '../circuit/netlist';
+import { waveAt, type Netlist, type StaticElement } from '../circuit/netlist';
 import type { CircuitComponent, CircuitDocument, Diagnostic, ElementState, SimulationResult, SolutionQuality } from '../circuit/types';
 import { describeState, prepare } from '../dc/simulate';
-import type { NetSolution } from '../dc/solveNetlist';
+import { operatingPoint } from '../dc/operatingPoint';
+import { ampAfter, type NetSolution } from '../dc/solveNetlist';
 import { solveWithLeds } from '../dc/solveWithLeds';
+import { isUnstable } from '../nonlinear/stability';
 
 /** 表示する時間を回路に指定していないときの長さ[s]。 */
 export const DEFAULT_DURATION = 0.05;
+/** 計算する時間。指定がなければ、交流の回路では最も低い周波数の3周期、ほかの回路では既定値にする。 */
+export function durationOf(doc: CircuitDocument): number {
+  if (doc.transient) return doc.transient.duration;
+  const frequencies = doc.components.filter((c) => c.enabled && c.kind === 'acsource').map((c) => c.params.frequency as number);
+  return frequencies.length > 0 ? 3 / Math.min(...frequencies) : DEFAULT_DURATION;
+}
+
 export const MIN_DURATION = 1e-9;
 export const MAX_DURATION = 1e5;
 
@@ -27,6 +36,8 @@ const EVENT_STEP_RATIO = 1e-6;
 const INSTANT_RATIO = 1e-9;
 const JUMP_TOLERANCE = 1e-6;
 const MAX_STEPS = 20000;
+/** 正弦波の1周期を、少なくともこの歩数に分ける。 */
+const STEPS_PER_PERIOD = 100;
 
 export interface TransientSample {
   t: number;
@@ -46,8 +57,8 @@ export interface TransientResult {
   quality: SolutionQuality | null;
 }
 
-type Storage = Extract<Netlist['elements'][number], { type: 'C' | 'L' }>;
-/** コンデンサの電圧、コイルの電流。 */
+type Storage = Extract<Netlist['elements'][number], { type: 'C' | 'L' | 'A' }>;
+/** コンデンサの電圧、コイルの電流、オペアンプの出力の電圧。 */
 type State = Map<string, number>;
 
 const switchTimeOf = (c: CircuitComponent): number | null =>
@@ -62,23 +73,25 @@ export const circuitAt = (doc: CircuitDocument, t: number): CircuitDocument => (
   }),
 });
 
-const isStorage = (e: Netlist['elements'][number]): e is Storage => e.type === 'C' || e.type === 'L';
+const isStorage = (e: Netlist['elements'][number]): e is Storage => e.type === 'C' || e.type === 'L' || (e.type === 'A' && !e.ideal);
 
-/** 刻みhの後退オイラー法で、stateから進んだ時刻の回路を解く。 */
-function solveStage(netlist: Netlist, state: State, h: number, conducting?: ReadonlySet<string>): NetSolution {
+/** 刻みhの後退オイラー法で、stateから進んだ時刻atの回路を解く。 */
+function solveStage(netlist: Netlist, state: State, h: number, at: number, previous?: NetSolution): NetSolution {
   const elements = netlist.elements.map((e): StaticElement => {
     if (e.type === 'C') return { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: state.get(e.id)!, rs: h / e.capacitance };
     if (e.type === 'L') {
       const k = e.inductance / h;
       return { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: -k * state.get(e.id)!, rs: k + e.rs };
     }
+    if (e.type === 'A' && !e.ideal) return ampAfter(e, state.get(e.id)!, h);
+    if (e.type === 'V' && e.wave) return { ...e, emf: waveAt(e.wave, at) };
     return e;
   });
-  return solveWithLeds({ ...netlist, elements }, conducting);
+  return solveWithLeds({ ...netlist, elements }, previous);
 }
 
 const readState = (storage: Storage[], solution: NetSolution): State =>
-  new Map(storage.map((e) => [e.id, solution.elements[e.id]![e.type === 'C' ? 'v' : 'i']!]));
+  new Map(storage.map((e) => [e.id, solution.elements[e.id]![e.type === 'L' ? 'i' : 'v']!]));
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
@@ -88,7 +101,7 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
  */
 export function simulateTransient(
   doc: CircuitDocument,
-  { duration = doc.transient?.duration ?? DEFAULT_DURATION, step }: { duration?: number; step?: number } = {},
+  { duration = durationOf(doc), step }: { duration?: number; step?: number } = {},
 ): TransientResult {
   const first = prepare(circuitAt(doc, 0));
   const diagnostics = [...first.diagnostics];
@@ -127,9 +140,25 @@ export function simulateTransient(
     }]);
   }
 
+  const fastest = first.netlist.elements.reduce((max, e) => (e.type === 'V' && e.wave ? Math.max(max, e.wave.frequency) : max), 0);
+  if (fastest * duration * STEPS_PER_PERIOD > MAX_STEPS) {
+    return finish([{
+      code: 'TOO_MANY_STEPS',
+      severity: 'error',
+      message: `計算する時間に${Math.round(fastest * duration)}周期が含まれ、波形を計算できません。`,
+      advice: `計算する時間を、交流電源の${MAX_STEPS / STEPS_PER_PERIOD}周期分以下に短くしてください。`,
+      componentIds: [],
+    }]);
+  }
+
   const storage = first.netlist.elements.filter(isStorage);
-  let state: State = new Map(storage.map((e) => [e.id, e.type === 'C' ? e.voltage : e.current]));
-  const largest = { C: 0, L: 0 };
+  let state: State = new Map(storage.map((e) => [e.id, e.type === 'C' ? e.voltage : e.type === 'L' ? e.current : 0]));
+  if (doc.transient?.fromSteady) {
+    const steady = operatingPoint(first.netlist);
+    if (steady.status === 'error') return finish(steady.diagnostics);
+    state = new Map(storage.map((e) => [e.id, e.type === 'C' ? (steady.elements[e.id]!.v ?? e.voltage) : readState([e], steady).get(e.id)!]));
+  }
+  const largest = { C: 0, L: 0, A: 0 };
   let steps = 0;
 
   const accept = (t: number, solution: NetSolution) => {
@@ -150,16 +179,25 @@ export function simulateTransient(
     const { netlist } = k === 0 ? first : prepare(current);
 
     // 切替え直後の値。蓄えたエネルギーは瞬時には変わらないので、状態量は引き継ぐ。
-    const instant = solveStage(netlist, state, duration * INSTANT_RATIO);
+    // 交流電源の値もわずかに進める。止めたままでは、電圧の傾きで決まるコンデンサの電流が0になってしまう。
+    const brief = duration * INSTANT_RATIO;
+    const instant = solveStage(netlist, state, brief, start + brief);
     if (instant.status === 'error') return finish(instant.diagnostics);
-    const jumped = findJump(netlist, storage, state, instant, duration * INSTANT_RATIO);
+    const ideal = netlist.elements.filter((e) => e.type === 'A' && e.ideal).map((e) => e.id);
+    if (ideal.length > 0 && isUnstable(netlist, instant, { fastOnly: true })) {
+      return finish([{
+        code: 'AMP_NO_FEEDBACK', severity: 'error', message: '理想オペアンプのモデルが成り立たない回路です。',
+        advice: '出力が+入力へ強く戻っており、2つの入力の電位は等しくなりません。+入力と-入力の配線を確認するか、非理想のモデルに切り替えてください。', componentIds: ideal,
+      }]);
+    }
+    const jumped = findJump(netlist, storage, state, instant, brief, start);
     if (jumped) return finish([jumpError(jumped, labelsOf(doc))]);
-    accept(start, extrapolate(instant, solveStage(netlist, state, 2 * duration * INSTANT_RATIO, instant.conducting)));
+    accept(start, extrapolate(instant, solveStage(netlist, state, 2 * brief, start + 2 * brief, instant)));
     warn(instant.diagnostics);
     warn(describeState(current, netlist, instant));
-    let conducting = instant.conducting!;
+    let latest = instant;
 
-    const longest = step ?? duration * MAX_STEP_RATIO;
+    const longest = step ?? Math.min(duration * MAX_STEP_RATIO, fastest > 0 ? 1 / (fastest * STEPS_PER_PERIOD) : Infinity);
     let h = step ?? duration * FIRST_STEP_RATIO;
     let t = start;
     while (t < end) {
@@ -179,10 +217,17 @@ export function simulateTransient(
       if (last) h = left;
       else if (step === undefined && h > left / 2) h = left / 2;
 
-      const attempt = advance(netlist, storage, state, h, conducting);
-      if ('error' in attempt) return finish(attempt.error);
+      const attempt = advance(netlist, storage, state, t, h, latest);
+      if ('error' in attempt) {
+        // 収束しないときは、変化を小さくして解き直す。
+        if (step === undefined && h > duration * 1e-12 && attempt.error.some((d) => d.code === 'NOT_CONVERGED')) {
+          h /= 8;
+          continue;
+        }
+        return finish(attempt.error);
+      }
       const { solution, next, estimate } = attempt;
-      const switched = attempt.switched || !sameSet(solution.conducting!, conducting);
+      const switched = attempt.switched || !sameSet(solution.conducting!, latest.conducting!);
       const eventStep = duration * EVENT_STEP_RATIO;
       if (step === undefined) {
         if (switched && h > eventStep) {
@@ -192,7 +237,7 @@ export function simulateTransient(
         if (!switched) {
           let error = 0;
           for (const e of storage) {
-            const size = Math.max(largest[e.type], Math.abs(next.get(e.id)!), e.type === 'C' ? 1e-9 : 1e-12);
+            const size = Math.max(largest[e.type], Math.abs(next.get(e.id)!), e.type === 'L' ? 1e-12 : 1e-9);
             error = Math.max(error, Math.abs(estimate.get(e.id)!) / (STEP_TOLERANCE * size));
           }
           const factor = Math.min(4, Math.max(0.1, 0.9 / Math.sqrt(Math.max(error, 1e-12))));
@@ -206,7 +251,7 @@ export function simulateTransient(
       } else t = last ? end : t + h;
 
       state = next;
-      conducting = solution.conducting!;
+      latest = solution;
       for (const e of storage) largest[e.type] = Math.max(largest[e.type], Math.abs(next.get(e.id)!));
       accept(t, solution);
       warn(describeState(current, netlist, solution));
@@ -221,12 +266,13 @@ type Advance =
   | { solution: NetSolution; next: State; estimate: State; switched: boolean };
 
 /** 1歩進む。途中でLEDの状態が変わる場合は、後退オイラー法の1歩に置き換える。 */
-function advance(netlist: Netlist, storage: Storage[], state: State, h: number, conducting: ReadonlySet<string>): Advance {
-  const one = solveStage(netlist, state, GAMMA * h, conducting);
+function advance(netlist: Netlist, storage: Storage[], state: State, t: number, h: number, previous: NetSolution): Advance {
+  const conducting = previous.conducting!;
+  const one = solveStage(netlist, state, GAMMA * h, t + GAMMA * h, previous);
   if (one.status === 'error') return { error: one.diagnostics };
   const x1 = readState(storage, one);
   const carried: State = new Map(storage.map((e) => [e.id, state.get(e.id)! + CARRY * (x1.get(e.id)! - state.get(e.id)!)]));
-  const two = solveStage(netlist, carried, GAMMA * h, conducting);
+  const two = solveStage(netlist, carried, GAMMA * h, t + h, one);
   if (two.status === 'ok' && sameSet(one.conducting!, conducting) && sameSet(two.conducting!, conducting)) {
     const next = readState(storage, two);
     // 1次精度の解との差を、誤差の目安にする。
@@ -235,7 +281,7 @@ function advance(netlist: Netlist, storage: Storage[], state: State, h: number, 
     );
     return { solution: two, next, estimate, switched: false };
   }
-  const euler = solveStage(netlist, state, h);
+  const euler = solveStage(netlist, state, h, t + h, { ...previous, conducting: undefined });
   if (euler.status === 'error') return { error: euler.diagnostics };
   return { solution: euler, next: readState(storage, euler), estimate: new Map(storage.map((e) => [e.id, 0])), switched: true };
 }
@@ -244,7 +290,7 @@ function advance(netlist: Netlist, storage: Storage[], state: State, h: number, 
  * 切替え直後に、コンデンサの電圧かコイルの電流が不連続に変わらなければ成り立たない回路を見つける。
  * 時定数がごく短いだけの回路と区別するため、時間をさらに短くしても変化が残るかを調べる。
  */
-function findJump(netlist: Netlist, storage: Storage[], state: State, instant: NetSolution, h: number): Storage | null {
+function findJump(netlist: Netlist, storage: Storage[], state: State, instant: NetSolution, h: number, at: number): Extract<Storage, { type: 'C' | 'L' }> | null {
   const change = (solution: NetSolution) => {
     const after = readState(storage, solution);
     return new Map(storage.map((e) => [e.id, Math.abs(after.get(e.id)! - state.get(e.id)!)]));
@@ -255,9 +301,9 @@ function findJump(netlist: Netlist, storage: Storage[], state: State, instant: N
     C: Math.max(1e-9, ...all.map((s) => Math.abs(s.v ?? 0)), ...storage.map((e) => (e.type === 'C' ? Math.abs(state.get(e.id)!) : 0))),
     L: Math.max(1e-12, ...all.map((s) => Math.abs(s.i ?? 0)), ...storage.map((e) => (e.type === 'L' ? Math.abs(state.get(e.id)!) : 0))),
   };
-  const suspects = storage.filter((e) => first.get(e.id)! > JUMP_TOLERANCE * scale[e.type]);
+  const suspects = storage.filter((e): e is Extract<Storage, { type: 'C' | 'L' }> => e.type !== 'A' && first.get(e.id)! > JUMP_TOLERANCE * scale[e.type]);
   if (suspects.length === 0) return null;
-  const shorter = solveStage(netlist, state, h * 1e-6);
+  const shorter = solveStage(netlist, state, h * 1e-6, at + h * 1e-6);
   if (shorter.status === 'error') return suspects[0]!;
   const second = change(shorter);
   // 連続な変化は時間に比例して小さくなる。不連続な変化は、時間を短くしても残る。
@@ -267,12 +313,19 @@ function findJump(netlist: Netlist, storage: Storage[], state: State, instant: N
 /** ごく短い時間h後と2h後の値から、直後(時間0)の値を求める。空のコンデンサの電圧が、ちょうど0に見えるようにする。 */
 function extrapolate(one: NetSolution, two: NetSolution): NetSolution {
   if (two.status === 'error' || !sameSet(one.conducting!, two.conducting!)) return one;
-  const back = (a: number | null, b: number | null | undefined) => (a === null || b === null || b === undefined ? a : 2 * a - b);
+  const back = (a: number | null, b: number | null | undefined) => {
+    if (a === null || b === null || b === undefined) return a;
+    const value = 2 * a - b;
+    // hの間の変化よりはるかに小さい値は、外挿の誤差と区別できないため0とする。
+    return Math.abs(value) < 1e-6 * Math.abs(a) ? 0 : value;
+  };
   const elements: Record<string, ElementState> = {};
   for (const [id, s] of Object.entries(one.elements)) {
     const v = back(s.v, two.elements[id]!.v);
     const i = back(s.i, two.elements[id]!.i);
-    elements[id] = { v, i, p: v === null || i === null ? s.p : v * i };
+    const [c, d] = [s.control, two.elements[id]!.control];
+    const control = c && d ? { v: back(c.v, d.v), i: 2 * c.i - d.i } : undefined;
+    elements[id] = { v, i, p: v === null || i === null ? s.p : v * i + (control ? (control.v ?? 0) * control.i : 0), ...(control ? { control } : {}) };
   }
   return { ...one, elements, nodeVoltages: one.nodeVoltages.map((v, n) => back(v, two.nodeVoltages[n])) };
 }
@@ -318,7 +371,8 @@ export function sampleAt(run: TransientResult, t: number): TransientSample | nul
   const elements: Record<string, ElementState> = {};
   for (const [id, x] of Object.entries(a.elements)) {
     const y = b.elements[id]!;
-    elements[id] = { v: lerp(x.v, y.v, w), i: lerp(x.i, y.i, w), p: lerp(x.p, y.p, w) };
+    const control = x.control && y.control ? { control: { v: lerp(x.control.v, y.control.v, w), i: lerp(x.control.i, y.control.i, w)! } } : {};
+    elements[id] = { v: lerp(x.v, y.v, w), i: lerp(x.i, y.i, w), p: lerp(x.p, y.p, w), ...control };
   }
   return { t, nodeVoltages: a.nodeVoltages.map((v, n) => lerp(v, b.nodeVoltages[n]!, w)), elements };
 }

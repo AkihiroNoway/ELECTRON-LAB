@@ -1,9 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useSettings } from '../../app/settings';
-import { isDynamic, type SimulationResult } from '../../engine/circuit/types';
+import { acOf, transientOf } from '../../assessment/evaluate';
+import { effectiveState, finalCircuit, settledWaveform, simulateSteady, type AcResult } from '../../engine/ac/simulateAc';
+import { hasAcSource, isDynamic, type SimulationResult } from '../../engine/circuit/types';
 import { simulateDc } from '../../engine/dc/simulate';
-import { circuitAt, DEFAULT_DURATION, simulateTransient, snapshot, type TransientResult } from '../../engine/transient/simulateTransient';
+import { circuitAt, durationOf, snapshot, type TransientResult } from '../../engine/transient/simulateTransient';
 import { db } from '../../storage/db';
 import { BottomPanel } from './BottomPanel';
 import { Canvas } from './Canvas';
@@ -12,15 +14,19 @@ import { Palette, ViewOptions } from './Palette';
 import { GRID } from './geometry';
 import { useLab } from './store';
 import { TimeBar } from './TimeBar';
-import { useTime } from './timeStore';
+import { showsSteady, useTime } from './timeStore';
 
 interface LabResult {
   /** 表示している時刻の状態。計算を停止しているときはnull。 */
   sim: SimulationResult | null;
-  /** 時間変化の計算結果。コンデンサもコイルもない回路ではnull。 */
+  /** 時間変化の計算結果。値が一定の回路ではnull。交流の定常状態では、落ち着いた後の波形。 */
   run: TransientResult | null;
   /** 記録に付ける時刻。直流の値を表示しているときはnull。 */
   time: number | null;
+  /** 交流の定常状態を表示しているときの、フェーザ。 */
+  ac: AcResult | null;
+  /** 電流の流れの表示に使う状態。実効値には向きがないため、交流では瞬時値を使う。 */
+  flow: SimulationResult | null;
 }
 
 /** 編集中の回路の解析結果。時刻が変わっても、時間変化の計算はやり直さない。 */
@@ -28,18 +34,26 @@ function useSimulation(): LabResult {
   const doc = useLab((s) => s.doc);
   const running = useLab((s) => s.running);
   const t = useTime((s) => s.t);
-  const steady = useTime((s) => s.steady);
+  const steady = useTime((s) => showsSteady(s.steady, doc));
   const dynamic = isDynamic(doc);
-  const run = useMemo(() => (running && dynamic ? simulateTransient(doc) : null), [doc, running, dynamic]);
-  const dc = useMemo(() => (running && (!dynamic || steady) ? simulateDc(doc) : null), [doc, running, dynamic, steady]);
+  const ac = useMemo(() => (running && steady && hasAcSource(doc) ? acOf(doc) : null), [doc, running, steady]);
+  const run = useMemo(() => {
+    if (!running || !dynamic) return null;
+    return ac ? settledWaveform(ac, durationOf(doc)) : transientOf(doc);
+  }, [doc, running, dynamic, ac]);
+  const still = useMemo(() => {
+    if (!running || (dynamic && !steady)) return null;
+    return ac ? effectiveState(ac, doc) : dynamic ? simulateSteady(doc) : simulateDc(doc);
+  }, [doc, running, dynamic, steady, ac]);
   return useMemo(() => {
-    if (dc || !run) return { sim: dc, run, time: null };
-    const time = Math.min(t, run.duration);
-    return { sim: snapshot(run, doc, time), run, time };
-  }, [dc, run, doc, t]);
+    const at = run ? Math.min(t, run.duration) : 0;
+    if (still || !run) return { sim: still, run, time: null, ac, flow: ac && run ? snapshot(run, doc, at) : still };
+    const sim = snapshot(run, doc, at);
+    return { sim, run, time: at, ac, flow: sim };
+  }, [still, run, ac, doc, t]);
 }
 
-const isTyping = (target: EventTarget | null): boolean =>
+export const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 function useShortcuts() {
@@ -87,19 +101,21 @@ interface LabShellProps {
 
 export function LabShell({ context, stepId, conceal = false, toolbar, left, right }: LabShellProps) {
   const s = useSettings();
-  const { sim, run, time } = useSimulation();
+  const { sim, run, time, ac, flow } = useSimulation();
   const doc = useLab((l) => l.doc);
   const loadCount = useLab((l) => l.loadCount);
   const dynamic = isDynamic(doc);
   useEffect(() => useTime.getState().reset(), [loadCount]);
   // スイッチの表示は、表示している時刻の状態に合わせる。
   const operated = run === null || time === null ? 0 : run.events.filter((at) => at <= time).length;
+  const settled = dynamic && run !== null && time === null;
   const shownDoc = useMemo(
-    () => (operated === 0 || !run ? doc : circuitAt(doc, run.events[operated - 1]!)),
-    [doc, run, operated],
+    () => (settled ? finalCircuit(doc) : operated === 0 || !run ? doc : circuitAt(doc, run.events[operated - 1]!)),
+    [doc, run, operated, settled],
   );
   useShortcuts();
-  const rows = useLiveQuery(() => db.measurements.where('context').equals(context).sortBy('at'), [context]) ?? [];
+  // 場の実験の記録は、条件も測る量も違うため、同じ表に混ぜない。
+  const rows = useLiveQuery(() => db.measurements.where('context').equals(context).filter((r) => r.scene === undefined).sortBy('at'), [context]) ?? [];
   const canUndo = useLab((l) => l.past.length > 0);
   const canRedo = useLab((l) => l.future.length > 0);
   const hasSelection = useLab((l) => l.selection.length > 0);
@@ -156,13 +172,13 @@ export function LabShell({ context, stepId, conceal = false, toolbar, left, righ
               </span>
             )}
           </div>
-          {dynamic && !conceal && <TimeBar duration={doc.transient?.duration ?? DEFAULT_DURATION} ready={run?.status === 'ok'} />}
-          <Canvas sim={sim} run={run} shownDoc={shownDoc} />
+          {dynamic && !conceal && <TimeBar duration={durationOf(doc)} alternating={hasAcSource(doc)} ready={run?.status === 'ok'} />}
+          <Canvas sim={sim} flow={flow} effective={ac !== null} run={run} shownDoc={shownDoc} />
           {s.bottomOpen && (
             <>
               <Splitter label="下欄の高さ" axis="y" value={s.bottomHeight} min={120} max={480} direction={-1} onChange={(bottomHeight) => s.update({ bottomHeight })} />
               <div className="panel bottom" style={{ height: s.bottomHeight }}>
-                <BottomPanel conceal={conceal} sim={sim} run={run} time={time} rows={rows} context={context} stepId={stepId} />
+                <BottomPanel conceal={conceal} sim={sim} run={run} time={time} ac={ac} rows={rows} context={context} stepId={stepId} />
               </div>
             </>
           )}
@@ -171,7 +187,7 @@ export function LabShell({ context, stepId, conceal = false, toolbar, left, righ
           <>
             <Splitter label="右欄の幅" axis="x" value={s.rightWidth} min={280} max={620} direction={-1} onChange={(rightWidth) => s.update({ rightWidth })} />
             <aside className="panel right" style={{ width: s.rightWidth }} aria-label="設定と課題">
-              <Inspector sim={sim} />
+              <Inspector sim={sim} effective={ac !== null} />
               {right}
             </aside>
           </>
@@ -181,7 +197,7 @@ export function LabShell({ context, stepId, conceal = false, toolbar, left, righ
   );
 }
 
-function Splitter({ label, axis, value, min, max, direction, onChange }: {
+export function Splitter({ label, axis, value, min, max, direction, onChange }: {
   label: string;
   axis: 'x' | 'y';
   value: number;

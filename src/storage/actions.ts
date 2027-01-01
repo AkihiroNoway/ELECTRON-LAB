@@ -17,7 +17,7 @@ export const answerFields = (text: string, r: AnswerResult) => ({
 
 export function newProgress(mission: Mission, now: number): MissionProgress {
   return {
-    missionId: mission.id, stepId: mission.steps[0]!.id, done: [], skipped: [], circuits: {}, predictions: {}, hints: {},
+    missionId: mission.id, stepId: mission.steps[0]!.id, done: [], skipped: [], circuits: {}, scenes: {}, predictions: {}, hints: {},
     memo: '', startedAt: now, completedAt: null, updatedAt: now,
   };
 }
