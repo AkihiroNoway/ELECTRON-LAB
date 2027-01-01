@@ -1,7 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { MeasurementRow } from '../assessment/evaluate';
-import { addSwitchSchedules } from './migrate';
-import type { Attempt, MissionProgress, ReviewItem, SavedCircuit, SelfExplanation, StudySession } from './types';
+import { addScenes, addSwitchSchedules } from './migrate';
+import type { Attempt, MissionProgress, ReviewItem, SavedCircuit, SavedScene, SelfExplanation, StudySession } from './types';
 
 /** 学習データはすべて端末内のIndexedDBに保存し、外部へ送信しない。 */
 export class LabDatabase extends Dexie {
@@ -12,6 +12,7 @@ export class LabDatabase extends Dexie {
   explanations!: EntityTable<SelfExplanation, 'id'>;
   reviews!: EntityTable<ReviewItem, 'id'>;
   sessions!: EntityTable<StudySession, 'id'>;
+  fields!: EntityTable<SavedScene, 'id'>;
 
   constructor(name = 'electron-lab') {
     super(name);
@@ -35,6 +36,10 @@ export class LabDatabase extends Dexie {
     });
     // 版4は部品の種類と、測定記録の省略できる項目が増えただけである。
     this.version(4);
+    // 版5で、場の実験の保存先を加えた。
+    this.version(5).stores({ fields: 'id, updatedAt' }).upgrade((tx) => tx.table('progress').toCollection().modify((value, ref) => {
+      ref.value = addScenes(value);
+    }));
   }
 }
 

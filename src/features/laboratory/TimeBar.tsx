@@ -8,17 +8,14 @@ import { showsSteady, useTime } from './timeStore';
 const FRAME = 1 / 100;
 const PACES = [4, 8, 20] as const;
 
-/** 時刻の再生、一時停止、1コマ送り、計算する時間の設定。 */
-export function TimeBar({ duration, alternating, ready }: { duration: number; alternating: boolean; ready: boolean }) {
-  const { t, playing, pace, steady: choice, set } = useTime();
-  const steady = useLab((s) => showsSteady(choice, s.doc));
-  // 直流の定常状態は時間によらず一定なので、時刻を操作する意味がない。
-  const frozen = steady && !alternating;
+/** 時刻の再生、一時停止、1コマ送り。 */
+export function Transport({ duration, disabled }: { duration: number; disabled: boolean }) {
+  const { t, playing, pace, set } = useTime();
   const now = Math.min(t, duration);
 
   // 再生の進み方は経過時間から決め、計算の刻みや画面の更新間隔には依存させない。
   useEffect(() => {
-    if (!playing || !ready || frozen) return;
+    if (!playing || disabled) return;
     let frame = 0;
     let last: number | null = null;
     const rate = pace === 'real' ? 1 : duration / pace;
@@ -31,15 +28,13 @@ export function TimeBar({ duration, alternating, ready }: { duration: number; al
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, ready, frozen, pace, duration, set]);
+  }, [playing, disabled, pace, duration, set]);
 
   const move = (to: number) => set({ t: Math.min(duration, Math.max(0, to)), playing: false });
   const frameOf = Math.round(now / (duration * FRAME));
-  const speed = pace === 'real' ? 1 : duration / pace;
-  const disabled = !ready || frozen;
 
   return (
-    <div className="time-bar" role="group" aria-label="時間の操作">
+    <>
       <button
         type="button"
         className="primary"
@@ -61,17 +56,44 @@ export function TimeBar({ duration, alternating, ready }: { duration: number; al
         disabled={disabled}
         onChange={(e) => move((Number(e.target.value) / 1000) * duration)}
       />
-      <output data-testid="time">{frozen ? '定常状態' : `t = ${formatSI(now, 's', 3)}`}</output>
+    </>
+  );
+}
+
+const speedText = (speed: number): string =>
+  speed === 1 ? '実際の速さで再生します' : speed < 1 ? `実際の1/${Number((1 / speed).toPrecision(2))}の速さで再生します` : `実際の${Number(speed.toPrecision(2))}倍の速さで再生します`;
+
+/** 全体を何秒かけて再生するか。 */
+export function PaceSelect({ duration }: { duration: number }) {
+  const { pace, set } = useTime();
+  return (
+    <label className="field inline">
+      <span className="visually-hidden">再生にかける時間</span>
+      <select
+        title={speedText(pace === 'real' ? 1 : duration / pace)}
+        value={String(pace)}
+        onChange={(e) => set({ pace: e.target.value === 'real' ? 'real' : Number(e.target.value) })}
+      >
+        {PACES.map((p) => <option key={p} value={p}>{p}秒で再生</option>)}
+        <option value="real">実際の速さ</option>
+      </select>
+    </label>
+  );
+}
+
+/** 回路の時間変化の操作と、計算する時間の設定。 */
+export function TimeBar({ duration, alternating, ready }: { duration: number; alternating: boolean; ready: boolean }) {
+  const { t, steady: choice, set } = useTime();
+  const steady = useLab((s) => showsSteady(choice, s.doc));
+  // 直流の定常状態は時間によらず一定なので、時刻を操作する意味がない。
+  const frozen = steady && !alternating;
+
+  return (
+    <div className="time-bar" role="group" aria-label="時間の操作">
+      <Transport duration={duration} disabled={!ready || frozen} />
+      <output data-testid="time">{frozen ? '定常状態' : `t = ${formatSI(Math.min(t, duration), 's', 3)}`}</output>
       <DurationField duration={duration} />
-      <label className="field inline">
-        <span className="visually-hidden">再生にかける時間</span>
-        <select
-          title={speed === 1 ? '実際の速さで再生します' : speed < 1 ? `実際の1/${Number((1 / speed).toPrecision(2))}の速さで再生します` : `実際の${Number(speed.toPrecision(2))}倍の速さで再生します`}
-          value={String(pace)} onChange={(e) => set({ pace: e.target.value === 'real' ? 'real' : Number(e.target.value) })}>
-          {PACES.map((p) => <option key={p} value={p}>{p}秒で再生</option>)}
-          <option value="real">実際の速さ</option>
-        </select>
-      </label>
+      <PaceSelect duration={duration} />
       <label className="check" title={alternating ? '時刻0からの過渡的な変化が消えた後の、くり返しの波形です。回路図には実効値を表示します。' : '十分に時間がたった後の値を表示します。'}>
         <input type="checkbox" checked={steady} onChange={(e) => set({ steady: e.target.checked, playing: false })} />
         定常状態

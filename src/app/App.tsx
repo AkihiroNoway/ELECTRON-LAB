@@ -3,6 +3,7 @@ import { CurriculumPage } from '../features/curriculum/CurriculumPage';
 import { ReferencePage } from '../features/curriculum/ReferencePage';
 import { Dashboard } from '../features/dashboard/Dashboard';
 import { RecordsPage } from '../features/dashboard/RecordsPage';
+import { FieldPage } from '../features/fields/FieldPage';
 import { LabPage } from '../features/laboratory/LabPage';
 import { MissionPage } from '../features/missions/MissionPage';
 import { ReviewPage } from '../features/review/ReviewPage';
@@ -12,7 +13,7 @@ import { href, useRoute } from './router';
 import { useSettings, type FontSize, type Theme } from './settings';
 
 const NAV: Array<[string, string]> = [
-  ['', 'ダッシュボード'], ['curriculum', 'カリキュラム'], ['lab', '実験室'], ['review', '復習'], ['reference', '資料'], ['records', '学習記録'],
+  ['', 'ダッシュボード'], ['curriculum', 'カリキュラム'], ['lab', '実験室'], ['field', '電磁気実験'], ['review', '復習'], ['reference', '資料'], ['records', '学習記録'],
 ];
 
 export function App() {
@@ -52,6 +53,7 @@ export function App() {
         {page === '' && <Dashboard />}
         {page === 'curriculum' && <CurriculumPage worldId={first} />}
         {page === 'lab' && <LabPage key={`${first}/${second}`} source={first} id={second} />}
+        {page === 'field' && <FieldPage key={`${first}/${second}`} source={first} id={second} />}
         {page === 'mission' && (mission ? <MissionPage key={mission.id} mission={mission} /> : <NotFound />)}
         {page === 'review' && <ReviewPage misconceptionId={first === 'misconception' ? second : undefined} />}
         {page === 'reference' && <ReferencePage />}

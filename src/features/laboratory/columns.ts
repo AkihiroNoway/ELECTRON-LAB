@@ -1,4 +1,5 @@
 import type { MeasurementRow } from '../../assessment/evaluate';
+import { FIELD_KINDS } from '../../engine/electromagnetism/scene';
 import type { Unit } from '../../engine/units/si';
 
 export interface Column {
@@ -30,6 +31,21 @@ export function buildColumns(rows: MeasurementRow[]): Column[] {
     if (!columns.has(column.key)) columns.set(column.key, column);
   };
   for (const row of rows) {
+    if (row.scene) {
+      const kind = FIELD_KINDS[row.scene];
+      for (const key of Object.keys(row.params)) {
+        const [owner, name] = [key.slice(0, key.lastIndexOf('.')), key.slice(key.lastIndexOf('.') + 1)];
+        const spec = kind.params.find((p) => p.key === name);
+        const own = owner === 'scene' && spec ? spec
+          : key === 't.time' ? { label: '時刻', unit: 's' as Unit }
+          : name === 'value' ? { label: `${owner} ${kind.body!.name}`, unit: kind.body!.unit } : { label: `${owner} ${name}`, unit: 'm' as Unit };
+        add({ key: `c:${key}`, label: own.label, unit: own.unit, role: 'condition', get: (r) => (typeof r.params[key] === 'number' ? (r.params[key] as number) : null) });
+      }
+      for (const [key, { label, unit }] of Object.entries(row.values ?? {})) {
+        add({ key: `m:${key}`, label, unit, role: 'reading', get: (r) => r.values?.[key]?.value ?? null });
+      }
+      continue;
+    }
     for (const key of Object.keys(row.params)) {
       const dot = key.lastIndexOf('.');
       const spec = CONDITION_KEYS[key.slice(dot + 1)];
@@ -86,17 +102,20 @@ export function toCsv(rows: MeasurementRow[]): string {
   const labels = [...new Set(rows.flatMap((r) => Object.keys(r.readings)))];
   const ohmLabels = [...new Set(rows.flatMap((r) => Object.keys(r.ohms)))];
   const phased = labels.filter((l) => rows.some((r) => r.readings[l]?.phase !== undefined));
+  const values = [...new Map(rows.flatMap((r) => Object.entries(r.values ?? {}).map(([k, v]) => [k, `${v.label}[${v.unit}]`] as const)))];
   const header = [
     '記録日時', '実験', ...paramKeys,
     ...labels.flatMap((l) => [`${l}.v[V]`, `${l}.i[A]`, `${l}.p[W]`]),
     ...phased.map((l) => `${l}.phase[°]`),
     ...ohmLabels.map((l) => `${l}.R[Ω]`),
+    ...values.map(([, label]) => label),
   ];
   const lines = rows.map((r) => [
     new Date(r.at).toISOString(), r.context, ...paramKeys.map((k) => r.params[k]),
     ...labels.flatMap((l) => [r.readings[l]?.v, r.readings[l]?.i, r.readings[l]?.p]),
     ...phased.map((l) => r.readings[l]?.phase),
     ...ohmLabels.map((l) => r.ohms[l]),
+    ...values.map(([k]) => r.values?.[k]?.value),
   ]);
   return tableCsv([header, ...lines]);
 }

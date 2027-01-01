@@ -9,6 +9,7 @@ import { buildColumns, toCsv } from '../../src/features/laboratory/columns';
 import { showsSteady } from '../../src/features/laboratory/timeStore';
 import { parseBackup } from '../../src/storage/backup';
 import { LabDatabase } from '../../src/storage/db';
+import { BACKUP_VERSION } from '../../src/storage/types';
 
 const preset = (id: string) => structuredClone(PRESETS.find((p) => p.id === id)!.circuit);
 
@@ -86,7 +87,7 @@ describe('保存データの移行(版3から版4)', () => {
 
   it('版3の書き出しを、内容を変えずに読み込む', () => {
     const r = parseBackup(JSON.stringify({ format: 'electron-lab-backup', version: 3, exportedAt: 1, data: { ...data, measurements: [old] } }));
-    expect(r.ok && r.backup.version).toBe(4);
+    expect(r.ok && r.backup.version).toBe(BACKUP_VERSION);
     expect(r.ok && r.backup.data.measurements).toEqual([old]);
   });
 

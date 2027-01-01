@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateAnswer, evaluateDesign, simulateQuestion } from '../../src/assessment/evaluate';
+import { evaluateAnswer, evaluateDesign, evaluateFieldDesign, simulateQuestion } from '../../src/assessment/evaluate';
+import { FIELD_PRESETS } from '../../src/content/fieldPresets';
 import { FORMULAS, formulaById } from '../../src/content/formulas';
 import { GLOSSARY } from '../../src/content/glossary';
 import { MISCONCEPTIONS, misconceptionById } from '../../src/content/misconceptions';
 import { MISSIONS, missionById } from '../../src/content/missions';
 import { PRESETS } from '../../src/content/presets';
-import { circuitDocumentSchema, worldSchema, type ChoiceQuestion } from '../../src/content/schema';
+import { circuitDocumentSchema, fieldSceneSchema, worldSchema, type ChoiceQuestion } from '../../src/content/schema';
 import { SKILLS } from '../../src/content/skills';
 import { PLANNED_MISSIONS, WORLDS } from '../../src/content/worlds';
 import { simulateSteady } from '../../src/engine/ac/simulateAc';
 import { hasAcSource } from '../../src/engine/circuit/types';
 import { simulateDc } from '../../src/engine/dc/simulate';
+import { sceneWarnings } from '../../src/engine/electromagnetism/scene';
 
+const presetIds = [...PRESETS, ...FIELD_PRESETS].map((p) => p.id);
 const worldIds = new Set(WORLDS.map((w) => w.id));
 
 function expectAcyclic(items: Array<{ id: string; prerequisites: string[] }>) {
@@ -70,18 +73,18 @@ describe('参照の整合性', () => {
         if (s.type === 'numeric' || s.type === 'predict') {
           s.questions.flatMap((q) => q.pitfalls).forEach((p) => p.misconception && expect(misconceptionById(p.misconception)).toBeDefined());
         }
-        if (s.type === 'design') expect(s.hints, `${m.id} ${s.id}のヒント`).toBeDefined();
+        if (s.type === 'design' || s.type === 'fieldDesign') expect(s.hints, `${m.id} ${s.id}のヒント`).toBeDefined();
       }
     }
     for (const f of FORMULAS) {
       f.related.forEach((id) => expect(formulaById(id), id).toBeDefined());
-      expect(PRESETS.some((p) => p.id === f.tryIt.preset)).toBe(true);
+      expect(presetIds).toContain(f.tryIt.preset);
     }
-    for (const m of MISCONCEPTIONS) expect(PRESETS.some((p) => p.id === m.experiment.preset)).toBe(true);
+    for (const m of MISCONCEPTIONS) expect(presetIds).toContain(m.experiment.preset);
   });
 
   it('IDが重複しない', () => {
-    for (const items of [GLOSSARY, FORMULAS, MISCONCEPTIONS, PRESETS, SKILLS]) {
+    for (const items of [GLOSSARY, FORMULAS, MISCONCEPTIONS, [...PRESETS, ...FIELD_PRESETS], SKILLS]) {
       expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
     }
   });
@@ -108,6 +111,13 @@ describe('例題と設計課題の正しさ', () => {
     }
   });
 
+  it('電磁気実験の用意された条件は、スキーマに合い、注意が出ない', () => {
+    for (const p of FIELD_PRESETS) {
+      fieldSceneSchema.parse(p.scene);
+      expect(sceneWarnings(p.scene), p.id).toEqual([]);
+    }
+  });
+
   it('予測問題と計算問題の理論値は、独立に解いたシミュレーション値と一致する', () => {
     let checked = 0;
     for (const m of MISSIONS) {
@@ -115,12 +125,12 @@ describe('例題と設計課題の正しさ', () => {
         if (s.type !== 'predict' && s.type !== 'numeric') continue;
         for (const q of s.questions) {
           // 予測問題は、結果と比べる手順で使うため、必ずシミュレーション値を持つ。
-          if (s.type === 'predict') expect(q.simulate, `${m.id} ${q.id}`).toBeDefined();
-          if (!q.simulate) continue;
+          if (s.type === 'predict') expect(q.simulate ?? q.field, `${m.id} ${q.id}`).toBeDefined();
+          if (!q.simulate && !q.field) continue;
           const value = simulateQuestion(q);
           expect(value, `${m.id} ${q.id}`).not.toBeNull();
           // 時間変化の値には、時間刻みによる誤差がある。上限は計算法の誤差の目安(2e-4)とする。
-          const limit = /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9;
+          const limit = q.simulate && /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9;
           expect(Math.abs((value! - q.expected) / q.expected), `${m.id} ${s.id} ${q.id}`).toBeLessThan(limit);
           checked++;
         }
@@ -149,6 +159,16 @@ describe('例題と設計課題の正しさ', () => {
   it('模範設計と別解はすべて合格し、最初の回路は不合格になる', () => {
     for (const m of MISSIONS) {
       for (const s of m.steps) {
+        if (s.type === 'fieldDesign') {
+          s.solutions.forEach((scene, i) => {
+            expect(scene.locked).toEqual(s.scene!.locked);
+            expect(s.scene!.locked.map((key) => scene.params[key])).toEqual(s.scene!.locked.map((key) => s.scene!.params[key]));
+            const r = evaluateFieldDesign(s, scene);
+            expect(r.passed, `${m.id} ${s.id} 解${i + 1}: ${JSON.stringify(r.conditions)}`).toBe(true);
+          });
+          expect(evaluateFieldDesign(s, s.scene!).passed, `${m.id} ${s.id}の初期条件`).toBe(false);
+          continue;
+        }
         if (s.type !== 'design') continue;
         s.solutions.forEach((doc, i) => {
           const r = evaluateDesign(s, doc);

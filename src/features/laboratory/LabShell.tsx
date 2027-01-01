@@ -53,7 +53,7 @@ function useSimulation(): LabResult {
   }, [still, run, ac, doc, t]);
 }
 
-const isTyping = (target: EventTarget | null): boolean =>
+export const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 function useShortcuts() {
@@ -196,7 +196,7 @@ export function LabShell({ context, stepId, conceal = false, toolbar, left, righ
   );
 }
 
-function Splitter({ label, axis, value, min, max, direction, onChange }: {
+export function Splitter({ label, axis, value, min, max, direction, onChange }: {
   label: string;
   axis: 'x' | 'y';
   value: number;

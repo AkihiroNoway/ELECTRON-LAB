@@ -3,7 +3,8 @@
  * 接頭語の付与と丸めは表示の直前だけで行う。
  */
 
-export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | 'Hz' | 'var' | 'VA' | '°' | 'dB' | '';
+export type Unit = 'V' | 'A' | 'Ω' | 'W' | 'S' | 'F' | 'H' | 's' | 'J' | 'Hz' | 'var' | 'VA' | '°' | 'dB'
+  | 'm' | 'm²' | 'C' | 'N' | 'N/m' | 'V/m' | 'V·m' | 'T' | 'T·m' | 'Wb' | 'A·m²' | 'm/s' | 'W/m²' | 'e' | 'u' | 'eV' | '';
 
 const PREFIX_FACTORS: Record<string, number> = {
   p: 1e-12,
@@ -30,9 +31,25 @@ const DISPLAY_PREFIXES: ReadonlyArray<readonly [number, string]> = [
 ];
 
 /** 接頭語を付けない単位。 */
-const PLAIN_UNITS: ReadonlySet<Unit> = new Set<Unit>(['°', 'dB']);
+const PLAIN_UNITS: ReadonlySet<Unit> = new Set<Unit>(['°', 'dB', 'm/s', 'm²', 'A·m²', 'e', 'u']);
 
 const UNIT_ALIASES: Record<string, Unit> = {
+  'N/m': 'N/m',
+  'V/m': 'V/m',
+  'V·m': 'V·m',
+  'T·m': 'T·m',
+  'A·m²': 'A·m²',
+  'A·m2': 'A·m²',
+  'W/m²': 'W/m²',
+  'W/m2': 'W/m²',
+  'm/s': 'm/s',
+  'm²': 'm²',
+  m2: 'm²',
+  Wb: 'Wb',
+  eV: 'eV',
+  m: 'm',
+  e: 'e',
+  u: 'u',
   // 「VA」を「A」と読み違えないよう、長い単位を先に置く。
   VA: 'VA',
   var: 'var',
@@ -49,11 +66,17 @@ const UNIT_ALIASES: Record<string, Unit> = {
   s: 's',
   秒: 's',
   J: 'J',
+  C: 'C',
+  N: 'N',
+  T: 'T',
   Ω: 'Ω',
   ohm: 'Ω',
   Ohm: 'Ω',
   オーム: 'Ω',
 };
+
+/** 接頭語とも読める単位。その単位を求めているときだけ、単位として読む。 */
+const AMBIGUOUS_UNITS: ReadonlySet<string> = new Set(['m', 'e', 'u']);
 
 export type ParseResult = { ok: true; value: number } | { ok: false; error: string };
 
@@ -81,7 +104,7 @@ export function parseQuantity(input: string, expected: Unit): ParseResult {
 
   let prefix = suffix;
   for (const alias of Object.keys(UNIT_ALIASES)) {
-    if (suffix.endsWith(alias)) {
+    if (suffix.endsWith(alias) && (!AMBIGUOUS_UNITS.has(alias) || expected === alias)) {
       if (UNIT_ALIASES[alias] !== expected) {
         return { ok: false, error: `単位が違います。${expected || '単位なしの数値'} で入力してください。` };
       }
@@ -90,7 +113,7 @@ export function parseQuantity(input: string, expected: Unit): ParseResult {
     }
   }
 
-  const factor = PREFIX_FACTORS[prefix];
+  const factor = expected === 'm' && prefix === 'c' ? 1e-2 : PREFIX_FACTORS[prefix];
   if (factor === undefined) {
     return { ok: false, error: `「${suffix}」は使用できない単位または接頭語です。` };
   }

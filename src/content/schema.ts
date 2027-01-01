@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FIELD_KINDS, MAX_BODIES } from '../engine/electromagnetism/scene';
 
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
@@ -50,6 +51,23 @@ export const circuitDocumentSchema = z.object({
   }
 });
 
+/** 場の実験(電磁気学)の条件。 */
+export const fieldSceneSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: z.string().min(1),
+  name: z.string().min(1).max(80),
+  kind: z.enum(['charges', 'wires', 'particle', 'magnet', 'generator', 'wave']),
+  params: z.record(z.string(), z.number().finite()),
+  bodies: z.array(z.object({ id: z.string().min(1), label: z.string().min(1).max(20), x: z.number().finite(), y: z.number().finite(), value: z.number().finite() })).max(MAX_BODIES),
+  locked: z.array(z.string()),
+}).superRefine((scene, ctx) => {
+  for (const spec of FIELD_KINDS[scene.kind].params) {
+    const value = scene.params[spec.key];
+    if (value === undefined || value < spec.min || value > spec.max) ctx.addIssue({ code: 'custom', message: `${spec.label}の値がないか、範囲を超えています。` });
+  }
+  if (new Set(scene.bodies.map((b) => b.id)).size !== scene.bodies.length) ctx.addIssue({ code: 'custom', message: '物体のIDが重複しています。' });
+});
+
 export const skillIds = [
   'basics', 'dc', 'ac', 'transient', 'em', 'semiconductor', 'analog', 'digital', 'signal', 'machines',
   'power', 'control', 'measurement', 'embedded', 'design', 'diagnosis', 'math',
@@ -57,7 +75,8 @@ export const skillIds = [
 export const skillId = z.enum(skillIds);
 export type SkillId = z.infer<typeof skillId>;
 
-const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', 'Hz', 'var', 'VA', '°', 'dB', '']);
+export const unitSchema = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', 'Hz', 'var', 'VA', '°', 'dB', 'm', 'm²', 'C', 'N', 'N/m', 'V/m', 'V·m', 'T', 'T·m', 'Wb', 'A·m²', 'm/s', 'W/m²', 'e', 'u', 'eV', '']);
+const unit = unitSchema;
 
 /** 試験条件。部品定数を一時的に置き換えて解析する。 */
 const override = z.object({ component: z.string(), param: z.string(), value: z.union([z.number(), z.boolean()]) });
@@ -140,6 +159,8 @@ const question = z.object({
     .default([]),
   /** シミュレーション値を求めるための条件と量。 */
   simulate: z.object({ circuit: circuitDocumentSchema, overrides: z.array(override).default([]), quantity }).optional(),
+  /** 場の実験から値を求めるための条件と量。 */
+  field: z.object({ scene: fieldSceneSchema, set: z.record(z.string(), z.number()).default({}), measure: z.string() }).optional(),
 });
 export type Question = z.infer<typeof question>;
 
@@ -160,6 +181,8 @@ const stepBase = {
   required: z.boolean(),
   skills: z.array(skillId),
   circuit: circuitDocumentSchema.optional(),
+  /** 回路の代わりに使う、場の実験。 */
+  scene: fieldSceneSchema.optional(),
   hints: hints.optional(),
   /** 設計課題以外の手順で、学習者が追加できる部品(測定器など)。 */
   tools: z.array(componentKind).default([]),
@@ -202,6 +225,26 @@ const step = z.discriminatedUnion('type', [
     alternatives: z.string(),
     /** 模範設計。テストで合格条件を満たすことを確認する。 */
     solutions: z.array(circuitDocumentSchema).min(1),
+  }),
+  z.object({
+    ...stepBase,
+    type: z.literal('fieldDesign'),
+    requirements: z.array(z.string()).min(1),
+    conditions: z
+      .array(z.object({
+        label: z.string(),
+        set: z.record(z.string(), z.number()).default({}),
+        checks: z
+          .array(z.object({
+            label: z.string(), measure: z.string(), unit,
+            target: z.number().optional(), tolerance: z.number().positive().max(0.5).optional(), min: z.number().optional(), max: z.number().optional(),
+          }))
+          .min(1),
+      }))
+      .min(1),
+    modelDesign: z.string(),
+    alternatives: z.string(),
+    solutions: z.array(fieldSceneSchema).min(1),
   }),
   z.object({ ...stepBase, type: z.literal('numeric'), questions: z.array(question).min(1) }),
   z.object({ ...stepBase, type: z.literal('choice'), question: choiceQuestion, explanation: z.string() }),

@@ -65,7 +65,7 @@ export function BottomPanel({ conceal, sim, run, time, ac, rows, context, stepId
   );
 }
 
-function Records({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
+export function Records({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
   if (rows.length === 0) {
     return <p className="empty">まだ記録がありません。条件を決めて「現在の値を記録」を押すと、ここに並びます。</p>;
   }
@@ -109,13 +109,19 @@ const slopeUnit = (y: Unit, x: Unit): Unit | null => {
   return y === x ? '' : null;
 };
 
-function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
+export function Graph({ rows, columns, initial }: {
+  rows: MeasurementRow[];
+  columns: Column[];
+  /** 最初に選ぶ軸。指定すると系列を分けず、近似直線も引かない。 */
+  initial?: { x: string; y: string };
+}) {
+  const [fitted, setFitted] = useState(!initial);
   const pick = (test: (c: Column) => boolean) => columns.find(test)?.key ?? '';
   const [chosen, setChosen] = useState<{ x?: string; y?: string; group?: string }>({});
   const swept = rows.some(isEffective) ? pick((c) => c.key.endsWith('.frequency')) : '';
-  const xKey = chosen.x ?? (swept || undefined) ?? (pick((c) => c.key.startsWith('v:')) || pick(() => true));
-  const yKey = chosen.y ?? (pick((c) => /^i:/i.test(c.key)) || pick((c) => c.key !== xKey));
-  const groupKey = chosen.group ?? pick((c) => c.role === 'condition' && c.unit === 'Ω');
+  const xKey = chosen.x ?? initial?.x ?? (swept || undefined) ?? (pick((c) => c.key.startsWith('v:')) || pick(() => true));
+  const yKey = chosen.y ?? initial?.y ?? (pick((c) => /^i:/i.test(c.key)) || pick((c) => c.key !== xKey));
+  const groupKey = chosen.group ?? (initial ? '' : undefined) ?? pick((c) => c.role === 'condition' && c.unit === 'Ω');
   const x = columns.find((c) => c.key === xKey);
   const y = columns.find((c) => c.key === yKey);
   const group = columns.find((c) => c.key === groupKey);
@@ -133,7 +139,7 @@ function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] })
     groups.get(label)!.push({ x: px, y: py });
   }
   const unit = slopeUnit(y.unit, x.unit);
-  const series: ChartSeries[] = [...groups].map(([label, points]) => ({ label, points, markers: true, fit: linearFit(points) ?? undefined }));
+  const series: ChartSeries[] = [...groups].map(([label, points]) => ({ label, points, markers: true, fit: (fitted && linearFit(points)) || undefined }));
 
   const selector = (label: string, value: string, key: 'x' | 'y' | 'group', none = false) => (
     <label className="field inline">
@@ -152,7 +158,8 @@ function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] })
         {selector('縦軸', yKey, 'y')}
         {selector('系列', groupKey, 'group', true)}
         <button type="button" onClick={() => setChosen({ ...chosen, x: yKey, y: xKey })}>軸を入れ替える</button>
-        <dl className="slopes">
+        <label className="check"><input type="checkbox" checked={fitted} onChange={(e) => setFitted(e.target.checked)} />近似直線</label>
+        {fitted && <dl className="slopes">
           {series.map((s) => (
             <div key={s.label}>
               <dt>{s.label}</dt>
@@ -164,8 +171,8 @@ function Graph({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] })
               {s.fit && <dd>縦軸の切片 {formatSI(s.fit.intercept, y.unit)}</dd>}
             </div>
           ))}
-        </dl>
-        <p className="note">直線は最小二乗法による近似です。</p>
+        </dl>}
+        {fitted && <p className="note">直線は最小二乗法による近似です。</p>}
       </div>
       <Chart title={`${x.label}と${y.label}の関係`} x={{ label: x.label, unit: x.unit }} y={{ label: y.label, unit: y.unit }} series={series} />
     </div>

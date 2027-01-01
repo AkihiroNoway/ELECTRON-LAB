@@ -36,7 +36,7 @@ export function ReferencePage() {
           <details key={c.kind}>
             <summary>{c.nameJa}({c.nameEn})</summary>
             <dl className="about">
-              <dt>実装状況</dt><dd>実装済み(直流定常状態)</dd>
+              <dt>実装状況</dt><dd>実装済み</dd>
               <dt>端子</dt><dd>{c.terminals.map((t) => t.label).join('、')}</dd>
               <dt>パラメータ</dt>
               <dd>{c.params.length === 0 ? 'なし' : c.params.map((p) => (p.type === 'number' ? `${p.label}[${p.unit}]` : p.label)).join('、')}</dd>

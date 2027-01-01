@@ -21,7 +21,7 @@
 
 ## 構成
 
-- `src/engine/` 物理計算。ReactとDOMに依存させない。
+- `src/engine/` 物理計算。ReactとDOMに依存させない。回路と`electromagnetism/`は互いに独立。
 - `src/content/` 教材データ(ワールド、ミッション、公式、用語、誤概念)。`schema.ts` のZodスキーマで検証する。
 - `src/assessment/` 設計判定、解答判定、習熟度、復習間隔。純粋関数。
 - `src/storage/` IndexedDB(Dexie)とJSONの書き出し・読込み。

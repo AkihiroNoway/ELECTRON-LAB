@@ -3,6 +3,7 @@ import { compileCircuit } from '../engine/circuit/netlist';
 import { acPowerOf, finalCircuit, phaseOf, simulateAc, simulateSteady, type AcResult } from '../engine/ac/simulateAc';
 import { hasAcSource, isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
 import { equivalentResistance } from '../engine/dc/equivalent';
+import { measureOne, measureScene, withParams, type FieldScene } from '../engine/electromagnetism/scene';
 import { crossingTime, sampleAt, simulateTransient, type TransientResult, type TransientSample } from '../engine/transient/simulateTransient';
 import { magnitude, scale } from '../engine/solver/complex';
 import { formatSI, type Unit } from '../engine/units/si';
@@ -188,7 +189,15 @@ function runCheck(check: Check, doc: CircuitDocument, sim: SimulationResult): Ch
   }
 
   const value = measureQuantity(doc, sim, check.quantity);
-  const unit: Unit = check.unit;
+  return judgeValue(check, value);
+}
+
+/** 値が、目標値と許容誤差、または上限と下限を満たすかを判定する。 */
+function judgeValue(
+  check: { label: string; unit: Unit; target?: number | undefined; tolerance?: number | undefined; min?: number | undefined; max?: number | undefined },
+  value: number | null,
+): CheckResult {
+  const unit = check.unit;
   const slack = (limit: number) => Math.abs(limit) * LIMIT_SLACK;
   let passed = value !== null && Number.isFinite(value);
   const required: string[] = [];
@@ -230,6 +239,15 @@ export function evaluateDesign(step: StepOf<'design'>, doc: CircuitDocument): De
   };
 }
 
+/** 場の実験の設計を、すべての試験条件で判定する。 */
+export function evaluateFieldDesign(step: StepOf<'fieldDesign'>, scene: FieldScene): DesignResult {
+  const conditions = step.conditions.map((c) => {
+    const tested = withParams(scene, c.set);
+    return { label: c.label, circuitError: null, checks: c.checks.map((check) => judgeValue(check, measureOne(tested, check.measure))) };
+  });
+  return { passed: conditions.every((c) => c.checks.every((r) => r.passed)), conditions, metrics: [] };
+}
+
 /** 記録1行分の測定データ。 */
 export interface MeasurementRow {
   id: string;
@@ -242,6 +260,9 @@ export interface MeasurementRow {
   /** 実効値の記録(params['t.rms']がtrue)では、phaseに基準の電源から見た位相[°]を持つ。 */
   readings: Record<string, { label: string; kind: string; v: number | null; i: number | null; p: number | null; phase?: number | null | undefined }>;
   ohms: Record<string, number | null>;
+  /** 場の実験の種類と、測った量。回路の記録にはない。 */
+  scene?: FieldScene['kind'] | undefined;
+  values?: Record<string, { label: string; unit: Unit; value: number | null }> | undefined;
 }
 
 const sameValue = (a: number | boolean | undefined, b: number): boolean =>
@@ -315,9 +336,19 @@ export function evaluateAnswer(q: Question, value: number): AnswerResult {
 
 /** 予測値と比べるためのシミュレーション値。 */
 export function simulateQuestion(q: Question): number | null {
+  if (q.field) return measureOne(withParams(q.field.scene, q.field.set), q.field.measure);
   if (!q.simulate) return null;
   const doc = applyOverrides(q.simulate.circuit, q.simulate.overrides);
   return measureQuantity(doc, simulateSteady(doc), q.simulate.quantity);
+}
+
+/** 場の実験の条件と測定値から、測定記録を1行作る。 */
+export function createFieldRow(id: string, at: number, context: string, stepId: string | null, scene: FieldScene, time: number | null): MeasurementRow {
+  const params: MeasurementRow['params'] = Object.fromEntries(Object.entries(scene.params).map(([k, v]) => [`scene.${k}`, v]));
+  if (time !== null) params['t.time'] = time;
+  for (const b of scene.bodies) for (const k of ['x', 'y', 'value'] as const) params[`${b.label}.${k}`] = b[k];
+  const values = Object.fromEntries(measureScene(scene, time ?? 0).map(({ key, label, unit, value }) => [key, { label, unit, value: value !== null && Number.isFinite(value) ? value : null }]));
+  return { id, at, context, stepId, params, readings: {}, ohms: {}, scene: scene.kind, values };
 }
 
 /**
