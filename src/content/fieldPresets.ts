@@ -34,6 +34,7 @@ export const FIELD_PRESETS: FieldPreset[] = [
   preset('em-magnet', 'コイルを通り抜ける磁石', '磁石の速さと誘導起電力の関係を調べる。', 'magnet'),
   preset('em-generator', '回転するコイル(発電機)', '回転数と起電力の関係を調べる。', 'generator'),
   preset('em-wave', '平面電磁波', '周波数と媒質を変え、波長と速さを調べる。', 'wave'),
+  preset('pn-junction', 'PN接合と空乏層', '不純物密度と加える電圧を変え、空乏層と障壁の変化を調べる。', 'junction'),
 ];
 
 /** 実験の用意された条件を開く場所。回路と場の実験では画面が異なる。 */

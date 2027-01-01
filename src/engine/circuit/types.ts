@@ -10,6 +10,13 @@ export type ComponentKind =
   | 'acsource'
   | 'switch'
   | 'led'
+  | 'diode'
+  | 'zener'
+  | 'npn'
+  | 'pnp'
+  | 'nmos'
+  | 'pmos'
+  | 'opamp'
   | 'capacitor'
   | 'inductor'
   | 'ground'
@@ -67,7 +74,7 @@ export interface CircuitDocument {
   components: CircuitComponent[];
   wires: Wire[];
   /** 時間変化を計算する条件。コンデンサかコイルを含む回路で使う。 */
-  transient?: { duration: number } | undefined;
+  transient?: { duration: number; /** 時刻0を、指定した初期値ではなく直流の動作点から始める。 */ fromSteady?: boolean | undefined } | undefined;
 }
 
 export type DiagnosticCode =
@@ -97,7 +104,15 @@ export type DiagnosticCode =
   | 'TOO_MANY_STEPS'
   | 'SWITCH_NOT_OPERATED'
   | 'AC_NONLINEAR'
-  | 'AC_RESONANCE';
+  | 'AC_RESONANCE'
+  | 'AC_LARGE_SIGNAL'
+  | 'CONTROL_FLOATING'
+  | 'AMP_OUTPUT_TIED'
+  | 'AMP_NO_FEEDBACK'
+  | 'AMP_SATURATED'
+  | 'NOT_CONVERGED'
+  | 'UNSTABLE'
+  | 'MULTIPLE_STATES';
 
 export interface Diagnostic {
   code: DiagnosticCode;
@@ -112,11 +127,14 @@ export interface Diagnostic {
  * 受動符号規約に従う部品の状態。
  * v = 第1端子の電位 - 第2端子の電位、i = 第1端子へ流れ込む電流、p = v * i。
  * p > 0 は消費、p < 0 は供給を表す。
+ * 3端子の部品では、vとiはコレクタとエミッタ(ドレインとソース)の組、controlはベースとエミッタ(ゲートとソース)の組を表し、
+ * pは両方の組の合計になる。オペアンプでは、vとiは出力と基準の組、controlは+入力と-入力の組を表す。
  */
 export interface ElementState {
   v: number | null;
   i: number | null;
   p: number | null;
+  control?: { v: number | null; i: number };
 }
 
 export interface SolutionQuality {

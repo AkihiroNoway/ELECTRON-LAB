@@ -4,7 +4,7 @@ import { FIELD_KINDS, MAX_BODIES } from '../engine/electromagnetism/scene';
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
 const componentKind = z.enum([
-  'resistor', 'vsource', 'isource', 'acsource', 'switch', 'led', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+  'resistor', 'vsource', 'isource', 'acsource', 'switch', 'led', 'diode', 'zener', 'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
 ]);
 
 const fault = z.discriminatedUnion('type', [
@@ -37,7 +37,7 @@ export const circuitDocumentSchema = z.object({
     )
     .max(1000),
   wires: z.array(z.object({ id: z.string().min(1), from: terminalRef, to: terminalRef })).max(3000),
-  transient: z.object({ duration: z.number().positive().max(1e5) }).optional(),
+  transient: z.object({ duration: z.number().positive().max(1e5), fromSteady: z.boolean().optional() }).optional(),
 }).superRefine((doc, ctx) => {
   const ids = new Set(doc.components.map((c) => c.id));
   if (ids.size !== doc.components.length) ctx.addIssue({ code: 'custom', message: '部品IDが重複しています。' });
@@ -51,12 +51,12 @@ export const circuitDocumentSchema = z.object({
   }
 });
 
-/** 場の実験(電磁気学)の条件。 */
+/** 場と素子の実験(電磁気学、PN接合)の条件。 */
 export const fieldSceneSchema = z.object({
   schemaVersion: z.literal(1),
   id: z.string().min(1),
   name: z.string().min(1).max(80),
-  kind: z.enum(['charges', 'wires', 'particle', 'magnet', 'generator', 'wave']),
+  kind: z.enum(['charges', 'wires', 'particle', 'magnet', 'generator', 'wave', 'junction']),
   params: z.record(z.string(), z.number().finite()),
   bodies: z.array(z.object({ id: z.string().min(1), label: z.string().min(1).max(20), x: z.number().finite(), y: z.number().finite(), value: z.number().finite() })).max(MAX_BODIES),
   locked: z.array(z.string()),
@@ -75,7 +75,7 @@ export const skillIds = [
 export const skillId = z.enum(skillIds);
 export type SkillId = z.infer<typeof skillId>;
 
-export const unitSchema = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', 'Hz', 'var', 'VA', '°', 'dB', 'm', 'm²', 'C', 'N', 'N/m', 'V/m', 'V·m', 'T', 'T·m', 'Wb', 'A·m²', 'm/s', 'W/m²', 'e', 'u', 'eV', '']);
+export const unitSchema = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', 'Hz', 'var', 'VA', '°', 'dB', 'm', 'm²', 'C', 'N', 'N/m', 'V/m', 'V·m', 'T', 'T·m', 'Wb', 'A·m²', 'm/s', 'W/m²', 'e', 'u', 'eV', 'V/s', 'A/V²', '1/V', '℃', 'm⁻³', 'F/m²', '']);
 const unit = unitSchema;
 
 /** 試験条件。部品定数を一時的に置き換えて解析する。 */
@@ -94,6 +94,11 @@ const quantity = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('elementCurrentAt'), component: z.string(), time: z.number() }),
   /** 測定点の電位が、最初にlevelへ達する時刻。 */
   z.object({ kind: z.literal('portReaches'), port: z.string(), level: z.number() }),
+  /** 時刻from以降の最大値と最小値。 */
+  z.object({ kind: z.literal('portHighest'), port: z.string(), from: z.number() }),
+  z.object({ kind: z.literal('portLowest'), port: z.string(), from: z.number() }),
+  /** 波形の後半で、平均値を下から上へ横切る間隔の平均。 */
+  z.object({ kind: z.literal('portPeriod'), port: z.string() }),
   z.object({ kind: z.literal('currentReaches'), component: z.string(), level: z.number() }),
   /** 計算した時間の中での最大値。 */
   z.object({ kind: z.literal('portPeak'), port: z.string() }),
@@ -152,6 +157,8 @@ const question = z.object({
   unit,
   expected: z.number(),
   tolerance: z.number().positive().max(0.5),
+  /** 理論値が手計算の近似である場合の、モデルの値との相対差の上限。近似の理由は解説に書く。 */
+  estimate: z.number().positive().max(0.03).optional(),
   solution: z.string(),
   /** 典型的な誤答と、見直すべき前提。 */
   pitfalls: z

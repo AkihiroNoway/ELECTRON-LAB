@@ -1,16 +1,20 @@
-import { steadyState, type Netlist } from '../circuit/netlist';
+import type { Netlist } from '../circuit/netlist';
 import { hasAcSource, isDynamic, type CircuitDocument, type Diagnostic, type ElementState, type SimulationResult, type SolutionQuality } from '../circuit/types';
+import { operatingPoint } from '../dc/operatingPoint';
 import { describeState, prepare, simulateDc } from '../dc/simulate';
 import {
-  checkCurrentSources, checkVoltageLoops, findIslands, REJECT_RELATIVE_ERROR, REJECT_RESIDUAL, solveNetlist, type NetElement, type NetSolution,
+  checkCurrentSources, checkVoltageLoops, findIslands, REJECT_RELATIVE_ERROR, REJECT_RESIDUAL, type NetElement, type NetSolution,
 } from '../dc/solveNetlist';
 import { add, angle, complex, conjugate, magnitude, multiply, polar, scale, solveComplex, subtract, type Complex } from '../solver/complex';
+import { evaluateDevice, regionOf } from '../nonlinear/devices';
 import { circuitAt, type TransientResult, type TransientSample } from '../transient/simulateTransient';
 
 /** 部品の電圧と電流のフェーザ。大きさは最大値で、符号は受動符号規約に従う。 */
 export interface ElementPhasor {
   v: Complex | null;
   i: Complex;
+  /** 3端子の部品とオペアンプの、制御側の組(ElementStateのcontrolと同じ)。 */
+  control?: { v: Complex; i: Complex };
 }
 
 /** 1つの周波数の成分。フェーザXは、時間関数 Im(X e^{jωt}) を表す。 */
@@ -27,7 +31,7 @@ export interface AcResult {
   /** 周波数の低い順。 */
   tones: Tone[];
   /** 直流成分。直流電源がなければ、すべて0とする。 */
-  dc: { nodes: Array<number | null>; elements: Record<string, { v: number | null; i: number }> };
+  dc: { nodes: Array<number | null>; elements: Record<string, { v: number | null; i: number; control?: { v: number; i: number } }> };
   /** 位相の基準にする交流電源の部品ID。 */
   reference: string | null;
   quality: SolutionQuality | null;
@@ -58,8 +62,8 @@ export function simulateAc(doc: CircuitDocument): AcResult {
     return fail([{
       code: 'AC_NONLINEAR',
       severity: 'error',
-      message: 'LEDのある回路では、交流の定常状態を計算できません。',
-      advice: '電流と電圧が比例しないため、正弦波の大きさと位相だけでは表せません。「定常状態」を外すと、波形を計算できます。',
+      message: '定電圧降下モデルのLEDかダイオードがある回路では、交流の定常状態を計算できません。',
+      advice: '電流と電圧が比例しないため、正弦波の大きさと位相だけでは表せません。「定常状態」を外すと、波形を計算できます。指数関数モデルに切り替えると、小さな信号に対する近似を計算できます。',
       componentIds: leds.map((e) => e.id),
     }]);
   }
@@ -74,12 +78,16 @@ export function simulateAc(doc: CircuitDocument): AcResult {
     nodes: Array.from({ length: netlist.nodeCount }, () => 0),
     elements: Object.fromEntries(netlist.elements.map((e) => [e.id, { v: 0, i: 0 }])),
   };
-  const biased = netlist.elements.some((e) => (e.type === 'V' && !e.wave && e.emf !== 0) || (e.type === 'I' && e.current !== 0));
+  const active = netlist.elements.some((e) => e.type === 'N' || e.type === 'A');
+  let point: NetSolution | null = null;
+  const biased = active || netlist.elements.some((e) => (e.type === 'V' && !e.wave && e.emf !== 0) || (e.type === 'I' && e.current !== 0));
   if (biased) {
-    const solved = solveNetlist(steadyState(netlist) as Parameters<typeof solveNetlist>[0]);
+    const solved = operatingPoint(netlist);
     if (solved.status === 'error') return fail(solved.diagnostics);
+    point = solved;
+    diagnostics.push(...solved.diagnostics);
     dc.nodes = solved.nodeVoltages;
-    dc.elements = Object.fromEntries(Object.entries(solved.elements).map(([id, s]) => [id, { v: s.v, i: s.i ?? 0 }]));
+    dc.elements = Object.fromEntries(Object.entries(solved.elements).map(([id, s]) => [id, { v: s.v, i: s.i ?? 0, ...(s.control ? { control: { v: s.control.v ?? 0, i: s.control.i } } : {}) }]));
     worsen(solved.quality!);
   }
 
@@ -87,7 +95,7 @@ export function simulateAc(doc: CircuitDocument): AcResult {
   const tones: Tone[] = [];
   let islandOf: number[] = [];
   for (const frequency of frequencies) {
-    const solved = solveTone(netlist, frequency);
+    const solved = solveTone(netlist, frequency, point);
     if ('error' in solved) return fail(solved.error);
     tones.push(solved.tone);
     islandOf = solved.islandOf;
@@ -96,14 +104,62 @@ export function simulateAc(doc: CircuitDocument): AcResult {
 
   const result: AcResult = { status: 'ok', diagnostics, terminalNode: netlist.terminalNode, tones, dc, reference, quality };
   const state: NetSolution = { status: 'ok', diagnostics: [], nodeVoltages: [], elements: effectiveValues(result), islandOf, localVoltages: [], quality };
-  diagnostics.push(...describeState(doc, netlist, state));
+  diagnostics.push(...describeState(doc, netlist, state), ...checkAmplitude(netlist, result));
+  if (diagnostics.some((d) => d.severity === 'error')) return { ...fail(), diagnostics };
   return result;
 }
 
 const ZERO = complex(0);
 
+/** 信号の振幅が、特性を直線とみなせる範囲の目安に対してこの比を超えたら警告する。波形のひずみが約1割になる。 */
+const LINEAR_RATIO = 0.4;
+
+/** 小信号の近似が成り立つ大きさの信号かを調べる。 */
+function checkAmplitude(netlist: Netlist, ac: AcResult): Diagnostic[] {
+  const peak = (id: string, pick: (x: ElementPhasor) => Complex | null) => ac.tones.reduce((sum, t) => sum + magnitude(pick(t.elements[id]!) ?? ZERO), 0);
+  const large: string[] = [];
+  const saturated: string[] = [];
+  for (const e of netlist.elements) {
+    const dc = ac.dc.elements[e.id];
+    if (!dc) continue;
+    const main = peak(e.id, (x) => x.v);
+    if (e.type === 'A') {
+      const edge = 1e-9 * (e.high - e.low);
+      if (e.ideal) continue;
+      // 飽和したままの出力は、入力の差が十分に小さくなると動き出す。その大きさの信号では、飽和した状態を保てない。
+      const input = peak(e.id, (x) => x.control?.v ?? null);
+      const [top, bottom] = [dc.v! >= e.high - edge, dc.v! <= e.low + edge];
+      const leaves = (top && dc.control!.v - input < e.high / e.gain - e.offset) || (bottom && dc.control!.v + input > e.low / e.gain - e.offset);
+      if ((main > 0 && (dc.v! + main > e.high + edge || dc.v! - main < e.low - edge)) || leaves) saturated.push(e.id);
+    } else if (e.type === 'N') {
+      const d = e.device;
+      if (d.kind === 'diode') {
+        // 逆方向で電流が流れていないダイオードは、順方向に入らない限り直線とみなせる。
+        const reach = d.nvt * Math.log1p(1e-7 / d.is);
+        if (main > LINEAR_RATIO * d.nvt && dc.v! + main > reach) large.push(e.id);
+        continue;
+      }
+      const control = peak(e.id, (x) => x.control!.v);
+      const region = regionOf(d, dc.v!, dc.control!.v);
+      if (region === '遮断') continue;
+      const scaleOf = d.kind === 'bjt' ? d.vt : Math.abs(dc.control!.v) - d.threshold;
+      if (control > LINEAR_RATIO * scaleOf || regionOf(d, dc.v! - Math.sign(dc.v!) * main, dc.control!.v + d.sign * control) !== region) large.push(e.id);
+    }
+  }
+  return [
+    ...(saturated.length > 0 ? [{
+      code: 'AMP_SATURATED' as const, severity: 'error' as const, message: 'オペアンプの出力が、出せる電圧の範囲を超えます。',
+      advice: '波形の上か下が切り取られるため、正弦波の大きさと位相では表せません。入力か増幅率を小さくするか、「定常状態」を外して波形を調べてください。', componentIds: saturated,
+    }] : []),
+    ...(large.length > 0 ? [{
+      code: 'AC_LARGE_SIGNAL' as const, severity: 'warning' as const, message: '信号が大きく、小信号の近似が成り立ちません。',
+      advice: '表示は、特性を動作点の接線で置き換えた近似値です。実際の波形はひずみます。信号を小さくするか、「定常状態」を外して波形を調べてください。', componentIds: large,
+    }] : []),
+  ];
+}
+
 /** 1つの周波数について、コンデンサとコイルをインピーダンスに置き換え、節点解析で解く。 */
-function solveTone(netlist: Netlist, frequency: number): { error: Diagnostic[] } | { tone: Tone; islandOf: number[]; quality: SolutionQuality } {
+function solveTone(netlist: Netlist, frequency: number, point: NetSolution | null): { error: Diagnostic[] } | { tone: Tone; islandOf: number[]; quality: SolutionQuality } {
   const { nodeCount, ground } = netlist;
   const omega = 2 * Math.PI * frequency;
   const emfOf = (e: Extract<Element, { type: 'V' }>): Complex => (e.wave?.frequency === frequency ? polar(e.wave.amplitude, e.wave.phase) : ZERO);
@@ -151,6 +207,16 @@ function solveTone(netlist: Netlist, frequency: number): { error: Diagnostic[] }
   const admittanceOf = (e: Element): Complex | null =>
     e.type === 'G' ? complex(1 / e.resistance) : e.type === 'C' ? complex(0, omega * e.capacitance) : null;
 
+  const nodesOf = (e: Extract<Element, { type: 'N' }>): number[] => (e.control === null ? [e.n1, e.n2] : [e.n1, e.control, e.n2]);
+  /** 動作点での微分。わずかな変化に対しては、素子を線形とみなせる。 */
+  const slopes = new Map(netlist.elements.flatMap((e) => (e.type === 'N' ? [[e.id, evaluateDevice(e.device, nodesOf(e).map((n) => point!.localVoltages[n]!)).g] as const] : [])));
+  /** 1/利得。出力が上限か下限に達していれば、信号に反応しないのでnullとする。 */
+  const inverseGain = (e: Extract<Element, { type: 'A' }>): Complex | null => {
+    if (e.ideal) return ZERO;
+    const output = point!.localVoltages[e.n1]! - point!.localVoltages[e.n2]!;
+    return output >= e.high || output <= e.low ? null : complex(1 / e.gain, frequency / e.gbw);
+  };
+
   for (const island of new Set(islandOf)) {
     const members = islandOf.flatMap((value, node) => (value === island ? [node] : []));
     const inside = netlist.elements.filter((e) => islandOf[e.n1] === island && islandOf[e.n2] === island);
@@ -158,13 +224,18 @@ function solveTone(netlist: Netlist, frequency: number): { error: Diagnostic[] }
     const reference = island === groundIsland ? ground! : members[0]!;
     const index = new Map<number, number>();
     for (const node of members) if (node !== reference) index.set(node, index.size);
-    const size = index.size + branches.length;
+    const amps = inside.filter((e): e is Extract<Element, { type: 'A' }> => e.type === 'A');
+    const size = index.size + branches.length + amps.length;
     const matrix = Array.from({ length: size }, () => Array.from({ length: size }, () => ZERO));
     const rhs: Complex[] = Array.from({ length: size }, () => ZERO);
     const stamp = (row: number | undefined, col: number | undefined, value: Complex) => {
       if (row !== undefined && col !== undefined) matrix[row]![col] = add(matrix[row]![col]!, value);
     };
     for (const e of inside) {
+      if (e.type === 'N') {
+        const own = nodesOf(e).map((n) => index.get(n));
+        slopes.get(e.id)!.forEach((row, r) => row.forEach((g, c) => stamp(own[r], own[c], complex(g))));
+      }
       const y = admittanceOf(e);
       if (!y) continue;
       const [a, b] = [index.get(e.n1), index.get(e.n2)];
@@ -183,17 +254,41 @@ function solveTone(netlist: Netlist, frequency: number): { error: Diagnostic[] }
       stamp(row, row, scale(e.z, -1));
       rhs[row] = e.emf;
     });
+    amps.forEach((e, k) => {
+      const row = index.size + branches.length + k;
+      const [out, base] = [index.get(e.n1), index.get(e.n2)];
+      stamp(out, row, complex(1));
+      stamp(base, row, complex(-1));
+      const inverse = inverseGain(e);
+      // (v+ - v-) = vo / A。利得を割る側に置くと、理想の場合も同じ形になる。
+      if (inverse) {
+        stamp(row, index.get(e.plus), complex(1));
+        stamp(row, index.get(e.minus), complex(-1));
+      }
+      stamp(row, out, inverse ? scale(inverse, -1) : complex(1));
+      stamp(row, base, inverse ?? complex(-1));
+    });
     const solved = solveComplex(matrix, rhs);
     if (!solved.ok || solved.conditionEstimate * Number.EPSILON > REJECT_RELATIVE_ERROR) return undetermined(inside.map((e) => e.id));
     conditionEstimate = Math.max(conditionEstimate, solved.conditionEstimate);
     for (const [node, i] of index) local[node] = solved.x[i]!;
-    branches.forEach((e, k) => currents.set(e.id, solved.x[index.size + k]!));
+    [...branches, ...amps].forEach((e, k) => currents.set(e.id, solved.x[index.size + k]!));
     if (island === groundIsland) for (const node of members) nodes[node] = local[node]!;
   }
 
   const phasors: Record<string, ElementPhasor> = {};
   for (const e of netlist.elements) {
     const v = e.n1 === e.n2 || islandOf[e.n1] === islandOf[e.n2] ? subtract(local[e.n1]!, local[e.n2]!) : null;
+    if (e.type === 'N') {
+      const volts = nodesOf(e).map((n) => local[n]!);
+      const own = slopes.get(e.id)!.map((row) => row.reduce((sum, g, k) => add(sum, scale(volts[k]!, g)), ZERO));
+      phasors[e.id] = { v, i: own[0]!, ...(e.control === null ? {} : { control: { v: subtract(volts[1]!, volts[2]!), i: own[1]! } }) };
+      continue;
+    }
+    if (e.type === 'A') {
+      phasors[e.id] = { v, i: currents.get(e.id)!, control: { v: subtract(local[e.plus]!, local[e.minus]!), i: ZERO } };
+      continue;
+    }
     const y = admittanceOf(e);
     phasors[e.id] = { v, i: y && v ? multiply(v, y) : (currents.get(e.id) ?? ZERO) };
   }
@@ -206,14 +301,20 @@ function solveTone(netlist: Netlist, frequency: number): { error: Diagnostic[] }
   let power = ZERO;
   let grossPower = 0;
   for (const e of netlist.elements) {
-    const { v, i } = phasors[e.id]!;
+    const { v, i, control } = phasors[e.id]!;
+    const out = control ? add(i, control.i) : i;
     net[e.n1] = add(net[e.n1]!, i);
-    net[e.n2] = subtract(net[e.n2]!, i);
-    for (const n of [e.n1, e.n2]) gross[n]! += magnitude(i);
+    net[e.n2] = subtract(net[e.n2]!, out);
+    gross[e.n1]! += magnitude(i);
+    gross[e.n2]! += magnitude(out);
+    if (e.type === 'N' && e.control !== null) {
+      net[e.control] = add(net[e.control]!, control!.i);
+      gross[e.control]! += magnitude(control!.i);
+    }
     const z = branchOf(e)?.z;
     strongest = Math.max(strongest, z && magnitude(z) > 0 ? 1 / magnitude(z) : magnitude(admittanceOf(e) ?? ZERO));
     if (!v) continue;
-    const s = multiply(v, conjugate(i));
+    const s = add(multiply(v, conjugate(i)), control ? multiply(control.v, conjugate(control.i)) : ZERO);
     power = add(power, s);
     grossPower += magnitude(s);
   }
@@ -241,8 +342,12 @@ function effectiveValues(ac: AcResult): Record<string, ElementState> {
     const own = ac.tones.map((t) => t.elements[id]!);
     const v = effective(dc.v, own.map((x) => x.v));
     const i = effective(dc.i, own.map((x) => x.i));
-    const p = i === 0 ? 0 : v === null ? null : own.reduce((sum, x) => sum + multiply(x.v!, conjugate(x.i)).re / 2, dc.v! * dc.i);
-    return [id, { v, i, p }];
+    const average = (a: number, b: number, pairs: Array<[Complex, Complex]>) => pairs.reduce((sum, [x, y]) => sum + multiply(x, conjugate(y)).re / 2, a * b);
+    const main = i === 0 ? 0 : v === null ? null : average(dc.v!, dc.i, own.map((x) => [x.v!, x.i]));
+    if (!dc.control) return [id, { v, i, p: main }];
+    const pairs = own.map((x): [Complex, Complex] => [x.control!.v, x.control!.i]);
+    const control = { v: effective(dc.control.v, pairs.map((x) => x[0])), i: effective(dc.control.i, pairs.map((x) => x[1]))! };
+    return [id, { v, i, p: main === null ? null : main + average(dc.control.v, dc.control.i, pairs), control }];
   }));
 }
 
@@ -304,7 +409,8 @@ export function settledSample(ac: AcResult, t: number): TransientSample {
   for (const [id, dc] of Object.entries(ac.dc.elements)) {
     const v = at(dc.v, ac.tones.map((x) => x.elements[id]!.v));
     const i = at(dc.i, ac.tones.map((x) => x.elements[id]!.i));
-    elements[id] = { v, i, p: v === null || i === null ? null : v * i };
+    const control = dc.control ? { v: at(dc.control.v, ac.tones.map((x) => x.elements[id]!.control!.v)), i: at(dc.control.i, ac.tones.map((x) => x.elements[id]!.control!.i))! } : undefined;
+    elements[id] = { v, i, p: v === null || i === null ? null : v * i + (control ? control.v! * control.i : 0), ...(control ? { control } : {}) };
   }
   return { t, nodeVoltages: ac.dc.nodes.map((v, n) => at(v, ac.tones.map((x) => x.nodes[n]!))), elements };
 }

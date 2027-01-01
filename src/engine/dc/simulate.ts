@@ -1,4 +1,4 @@
-import { compileCircuit, steadyState, type Netlist } from '../circuit/netlist';
+import { compileCircuit, type Netlist } from '../circuit/netlist';
 import {
   terminalKey,
   type CircuitDocument,
@@ -7,15 +7,15 @@ import {
   type SimulationResult,
 } from '../circuit/types';
 import { equivalentResistance } from './equivalent';
+import { operatingPoint } from './operatingPoint';
 import type { NetSolution } from './solveNetlist';
-import { solveWithLeds } from './solveWithLeds';
 
 /** 解析を始める前に、回路として成り立っているかを調べる。 */
 export function prepare(doc: CircuitDocument): { netlist: Netlist; diagnostics: Diagnostic[]; sourceIds: Set<string> } {
   const { netlist, diagnostics } = compileCircuit(doc);
   const all: Diagnostic[] = [...diagnostics];
   const kindOf = new Map(doc.components.map((c) => [c.id, c.kind]));
-  const sourceIds = new Set(netlist.elements.map((e) => e.id).filter((id) => ['vsource', 'isource', 'acsource'].includes(kindOf.get(id) ?? '')));
+  const sourceIds = new Set(netlist.elements.map((e) => e.id).filter((id) => ['vsource', 'isource', 'acsource', 'opamp'].includes(kindOf.get(id) ?? '')));
 
   if (netlist.elements.length === 0) {
     if (!all.some((d) => d.severity === 'error')) {
@@ -106,7 +106,7 @@ export function simulateDc(doc: CircuitDocument): SimulationResult {
   });
   if (all.some((d) => d.severity === 'error')) return finish({});
 
-  const solution = solveWithLeds(steadyState(netlist));
+  const solution = operatingPoint(netlist);
   all.push(...solution.diagnostics);
   if (solution.status === 'error') return finish({});
   all.push(...describeState(doc, netlist, solution));

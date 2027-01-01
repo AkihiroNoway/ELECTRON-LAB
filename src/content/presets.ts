@@ -439,6 +439,228 @@ const threePhase = threePeriods(createDocument(
   ],
 ), 50);
 
+/** 半波整流。capacitanceがあれば、負荷と並列に平滑コンデンサを入れる。 */
+export const rectifierCircuit = (capacitance: number | null, load = 1000, extra: CircuitComponent[] = [], wires: Array<[string, string]> = []): CircuitDocument => ({
+  ...createDocument(
+    'rectifier', '半波整流回路',
+    [
+      part('acsource', 'V1', 120, 240, 90, { params: { amplitude: 10, frequency: 50 }, fixed: true, lockedParams: ['phase', 'internalResistance'] }),
+      part('diode', 'D1', 260, 120, 0, { fixed: true, lockedParams: ['exponential', 'forwardVoltage', 'ideality', 'temperature'] }),
+      ...(capacitance === null ? [] : [part('capacitor', 'C1', 380, 240, 90, { params: { capacitance }, fixed: true, lockedParams: ['initialVoltage'] })]),
+      part('resistor', 'R1', 520, 240, 90, { params: { resistance: load }, fixed: true }),
+      part('port', 'OUT', 600, 180, 0, { params: { name: 'OUT' }, fixed: true }),
+      part('voltmeter', 'VM1', 680, 240, 90, { fixed: true }),
+      part('ground', 'GND1', 120, 380, 0, { fixed: true }),
+      ...extra,
+    ],
+    [
+      ['V1.p', 'D1.a'], ...(capacitance === null ? [['D1.k', 'R1.a']] : [['D1.k', 'C1.a'], ['C1.a', 'R1.a'], ['R1.b', 'C1.b']]) as Array<[string, string]>,
+      ['R1.a', 'OUT.t'], ['OUT.t', 'VM1.p'], ['VM1.n', 'R1.b'], [capacitance === null ? 'R1.b' : 'C1.b', 'GND1.g'], ['V1.n', 'GND1.g'], ...wires,
+    ],
+  ),
+  transient: { duration: 0.1 },
+});
+
+/** 4個のダイオードによる全波整流。 */
+export const bridgeRectifier = (capacitance: number | null, load = 1000): CircuitDocument => ({
+  ...createDocument(
+    'bridge-rectifier', '全波整流回路',
+    [
+      part('acsource', 'V1', 120, 220, 90, { params: { amplitude: 10, frequency: 50 } }),
+      part('diode', 'D1', 260, 120, 270), part('diode', 'D2', 380, 120, 270),
+      part('diode', 'D3', 260, 320, 270), part('diode', 'D4', 380, 320, 270),
+      ...(capacitance === null ? [] : [part('capacitor', 'C1', 500, 220, 90, { params: { capacitance } })]),
+      part('resistor', 'R1', 620, 220, 90, { params: { resistance: load } }),
+      part('port', 'OUT', 620, 80, 0, { params: { name: 'OUT' } }),
+      part('ground', 'GND1', 500, 400, 0),
+    ],
+    [
+      ['V1.p', 'D1.a'], ['D1.a', 'D3.k'], ['V1.n', 'D4.k'], ['D2.a', 'D4.k'], ['D1.k', 'D2.k'], ['D2.k', 'OUT.t'], ['OUT.t', 'R1.a'],
+      ['D3.a', 'D4.a'], ['D4.a', 'GND1.g'], ['GND1.g', 'R1.b'],
+      ...(capacitance === null ? [] : [['C1.a', 'OUT.t'], ['C1.b', 'GND1.g']] as Array<[string, string]>),
+    ],
+  ),
+  transient: { duration: 0.1 },
+});
+
+/** 電源と抵抗を通して、ダイオードに電流を流す回路。 */
+export const diodeCircuit = (voltage: number, resistance: number, temperature = 27): CircuitDocument => createDocument(
+  'diode', 'ダイオードの特性',
+  [
+    part('vsource', 'V1', 160, 220, 90, { params: { voltage }, fixed: true, lockedParams: ['internalResistance'] }),
+    part('resistor', 'R1', 300, 120, 0, { params: { resistance }, fixed: true }),
+    part('ammeter', 'A1', 440, 120, 0, { fixed: true }),
+    part('diode', 'D1', 540, 220, 90, { params: { temperature }, fixed: true, lockedParams: ['exponential', 'forwardVoltage', 'ideality'] }),
+    part('voltmeter', 'VM1', 680, 220, 90, { fixed: true }),
+    part('ground', 'GND1', 160, 340, 0, { fixed: true }),
+  ],
+  [['V1.p', 'R1.a'], ['R1.b', 'A1.p'], ['A1.n', 'D1.a'], ['D1.a', 'VM1.p'], ['D1.k', 'VM1.n'], ['V1.n', 'D1.k'], ['V1.n', 'GND1.g']],
+);
+
+const zenerCircuit = createDocument(
+  'zener', 'ツェナーダイオードによる定電圧回路',
+  [
+    part('vsource', 'V1', 120, 240, 90, { params: { voltage: 12 } }), part('resistor', 'R1', 240, 120, 0, { params: { resistance: 330 } }),
+    part('zener', 'D1', 360, 240, 270), part('ammeter', 'A1', 460, 120, 0), part('resistor', 'R2', 560, 240, 90, { params: { resistance: 1000 } }),
+    part('voltmeter', 'VM1', 700, 240, 90), part('ground', 'GND1', 120, 360, 0),
+  ],
+  [['V1.p', 'R1.a'], ['R1.b', 'D1.k'], ['D1.k', 'A1.p'], ['A1.n', 'R2.a'], ['R2.a', 'VM1.p'], ['V1.n', 'D1.a'], ['D1.a', 'R2.b'], ['R2.b', 'VM1.n'], ['V1.n', 'GND1.g']],
+);
+
+/** 太陽電池の等価回路。光で生じる電流源と、ダイオードの並列で表す。 */
+const solarCircuit = createDocument(
+  'solar', '太陽電池の等価回路',
+  [
+    part('isource', 'I1', 160, 220, 90, { params: { current: 0.03 } }), part('diode', 'D1', 300, 220, 90, { params: { forwardVoltage: 0.45, ideality: 1.3 } }),
+    part('ammeter', 'A1', 400, 120, 0), part('resistor', 'R1', 500, 220, 90, { params: { resistance: 18 } }), part('voltmeter', 'VM1', 640, 220, 90), part('ground', 'GND1', 160, 340, 0),
+  ],
+  [['I1.p', 'D1.a'], ['D1.a', 'A1.p'], ['A1.n', 'R1.a'], ['R1.a', 'VM1.p'], ['I1.n', 'D1.k'], ['D1.k', 'R1.b'], ['R1.b', 'VM1.n'], ['I1.n', 'GND1.g']],
+);
+
+/** NPNトランジスタで、12 Vの負荷を開閉する回路。 */
+export const switchingCircuit = (input: number, base: number, beta = 100, load = 120): CircuitDocument => createDocument(
+  'transistor-switch', 'トランジスタのスイッチ',
+  [
+    part('vsource', 'VIN', 100, 340, 90, { params: { voltage: input }, fixed: true, lockedParams: ['internalResistance'] }),
+    part('resistor', 'RB', 180, 240, 0, { params: { resistance: base }, fixed: true }),
+    part('ammeter', 'A2', 280, 240, 0, { fixed: true }),
+    part('npn', 'Q1', 400, 240, 0, { params: { beta }, fixed: true, lockedParams: ['beta', 'baseVoltage', 'earlyVoltage', 'temperature'] }),
+    part('resistor', 'RL', 420, 140, 90, { params: { resistance: load }, fixed: true, lockedParams: ['resistance'] }),
+    part('ammeter', 'A1', 560, 60, 180, { fixed: true }),
+    part('voltmeter', 'VM1', 580, 240, 90, { fixed: true }),
+    part('vsource', 'VCC', 720, 240, 90, { params: { voltage: 12 }, fixed: true, lockedParams: ['voltage', 'internalResistance'] }),
+    part('ground', 'GND1', 420, 420, 0, { fixed: true }),
+  ],
+  [
+    ['VIN.p', 'RB.a'], ['RB.b', 'A2.p'], ['A2.n', 'Q1.b'], ['Q1.c', 'RL.b'], ['RL.a', 'A1.n'], ['A1.p', 'VCC.p'], ['Q1.c', 'VM1.p'], ['Q1.e', 'VM1.n'],
+    ['Q1.e', 'GND1.g'], ['VIN.n', 'GND1.g'], ['VCC.n', 'GND1.g'],
+  ],
+);
+
+const mosfetCircuit = createDocument(
+  'mosfet', 'MOSFETの動作領域',
+  [
+    part('vsource', 'VG', 120, 320, 90, { params: { voltage: 3 } }), part('nmos', 'M1', 340, 240, 0), part('resistor', 'RD', 360, 140, 90, { params: { resistance: 200 } }),
+    part('ammeter', 'A1', 480, 60, 180), part('voltmeter', 'VM1', 520, 240, 90), part('vsource', 'VDD', 660, 240, 90, { params: { voltage: 10 } }), part('ground', 'GND1', 360, 400, 0),
+  ],
+  [['VG.p', 'M1.g'], ['M1.d', 'RD.b'], ['RD.a', 'A1.n'], ['A1.p', 'VDD.p'], ['M1.d', 'VM1.p'], ['M1.s', 'VM1.n'], ['M1.s', 'GND1.g'], ['VG.n', 'GND1.g'], ['VDD.n', 'GND1.g']],
+);
+
+/** エミッタ接地増幅回路。degenerationは、CEで短絡しないエミッタ抵抗。0なら省く。bypassがfalseならCEを入れない。 */
+export const commonEmitter = (amplitude: number, { bypass = true, degeneration = 0, collector = 4700 } = {}): CircuitDocument => ({
+  ...createDocument(
+    'common-emitter', 'エミッタ接地増幅回路',
+    [
+      part('acsource', 'VS', 80, 360, 90, { params: { amplitude, frequency: 1000 }, fixed: true, lockedParams: ['phase', 'internalResistance'] }),
+      part('capacitor', 'C1', 180, 260, 0, { params: { capacitance: 1e-5 }, fixed: true, lockedParams: ['capacitance', 'initialVoltage'] }),
+      part('resistor', 'R1', 280, 160, 90, { params: { resistance: 47000 }, fixed: true, lockedParams: ['resistance'] }),
+      part('resistor', 'R2', 280, 360, 90, { params: { resistance: 10000 }, fixed: true, lockedParams: ['resistance'] }),
+      part('npn', 'Q1', 400, 260, 0, { fixed: true, lockedParams: ['baseVoltage', 'earlyVoltage', 'temperature'] }),
+      part('resistor', 'RC', 420, 140, 90, { params: { resistance: collector }, fixed: true, lockedParams: ['resistance'] }),
+      ...(degeneration > 0 ? [part('resistor', 'RE1', 420, 360, 90, { params: { resistance: degeneration } })] : []),
+      part('resistor', 'RE', 420, 460, 90, { params: { resistance: 1000 - degeneration }, fixed: degeneration === 0 }),
+      ...(bypass ? [part('capacitor', 'CE', 540, 460, 90, { params: { capacitance: 1e-3 }, fixed: degeneration === 0 })] : []),
+      part('port', 'OUT', 540, 220, 0, { params: { name: 'OUT' }, fixed: true }),
+      part('vsource', 'VCC', 680, 260, 90, { params: { voltage: 12 }, fixed: true, lockedParams: ['voltage', 'internalResistance'] }),
+      part('ground', 'GND1', 280, 560, 0, { fixed: true }),
+    ],
+    [
+      ['VS.p', 'C1.a'], ['C1.b', 'Q1.b'], ['R1.b', 'Q1.b'], ['R2.a', 'Q1.b'], ['R1.a', 'RC.a'], ['RC.a', 'VCC.p'], ['RC.b', 'Q1.c'], ['Q1.c', 'OUT.t'],
+      ...(degeneration > 0 ? [['Q1.e', 'RE1.a'], ['RE1.b', 'RE.a']] : [['Q1.e', 'RE.a']]) as Array<[string, string]>,
+      ...(bypass ? [['CE.a', 'RE.a'], ['CE.b', 'RE.b']] as Array<[string, string]> : []),
+      ['R2.b', 'GND1.g'], ['RE.b', 'GND1.g'], ['VS.n', 'GND1.g'], ['VCC.n', 'GND1.g'],
+    ],
+  ),
+  transient: { duration: 3e-3, fromSteady: true },
+});
+
+/** 反転増幅回路。 */
+export const invertingAmp = (amplitude: number, frequency: number, feedback: number, ideal: boolean): CircuitDocument => threePeriods(createDocument(
+  'inverting', '反転増幅回路',
+  [
+    part('acsource', 'VS', 120, 300, 90, { params: { amplitude, frequency }, fixed: true, lockedParams: ['phase', 'internalResistance'] }),
+    part('resistor', 'R1', 240, 180, 0, { params: { resistance: 1000 }, fixed: true, lockedParams: ['resistance'] }),
+    part('resistor', 'R2', 400, 100, 0, { params: { resistance: feedback }, fixed: true }),
+    part('opamp', 'U1', 400, 200, 0, { params: { ideal }, fixed: true }),
+    part('port', 'OUT', 520, 200, 0, { params: { name: 'OUT' }, fixed: true }),
+    part('voltmeter', 'VM1', 600, 300, 90, { fixed: true }),
+    part('ground', 'GND1', 320, 400, 0, { fixed: true }),
+  ],
+  [['VS.p', 'R1.a'], ['R1.b', 'U1.m'], ['R2.a', 'U1.m'], ['R2.b', 'U1.o'], ['U1.o', 'OUT.t'], ['OUT.t', 'VM1.p'], ['U1.p', 'GND1.g'], ['VS.n', 'GND1.g'], ['VM1.n', 'GND1.g']],
+), frequency);
+
+/** 非反転増幅回路。gainsは各段の帰還抵抗(1 kΩに対する値)。 */
+export const sensorAmp = (frequency: number, feedbacks: number[]): CircuitDocument => threePeriods(createDocument(
+  'sensor-amp', 'センサーの信号の増幅',
+  [
+    part('acsource', 'VS', 80, 260, 90, { params: { amplitude: 0.01, frequency }, fixed: true, lockedParams: ['amplitude', 'phase', 'internalResistance'] }),
+    ...feedbacks.flatMap((feedback, k) => {
+      const [x, n] = [260 + 280 * k, k + 1];
+      return [
+        part('opamp', `U${n}`, x, 200, 0, { lockedParams: ['ideal', 'gain', 'bandwidth', 'slewRate', 'highLimit', 'lowLimit', 'offsetVoltage'] }),
+        part('resistor', `RF${n}`, x, 120, 0, { params: { resistance: feedback } }),
+        part('resistor', `RG${n}`, x - 80, 340, 90, { params: { resistance: 1000 } }),
+      ];
+    }),
+    part('port', 'OUT', 380 + 280 * (feedbacks.length - 1), 200, 0, { params: { name: 'OUT' }, fixed: true }),
+    part('ground', 'GND1', 260, 440, 0, { fixed: true }),
+  ],
+  [
+    ['VS.n', 'GND1.g'], ['VS.p', 'U1.p'],
+    ...feedbacks.flatMap((_, k): Array<[string, string]> => {
+      const n = k + 1;
+      return [[`RF${n}.a`, `U${n}.m`], [`RF${n}.b`, `U${n}.o`], [`RG${n}.a`, `U${n}.m`], [`RG${n}.b`, 'GND1.g'], [`U${n}.o`, n < feedbacks.length ? `U${n + 1}.p` : 'OUT.t']];
+    }),
+  ],
+), frequency);
+
+/** ヒステリシスのある比較器。出力が+入力へ戻る。 */
+const schmittCircuit: CircuitDocument = threePeriods(createDocument(
+  'schmitt', 'ヒステリシスのあるコンパレータ',
+  [
+    part('acsource', 'VS', 120, 300, 90, { params: { amplitude: 5, frequency: 100 } }), part('port', 'IN', 220, 180, 0, { params: { name: 'IN' } }), part('opamp', 'U1', 360, 200, 0),
+    part('resistor', 'R1', 360, 300, 0, { params: { resistance: 30000 } }), part('resistor', 'R2', 280, 380, 90, { params: { resistance: 10000 } }),
+    part('port', 'OUT', 500, 200, 0, { params: { name: 'OUT' } }), part('ground', 'GND1', 280, 460, 0),
+  ],
+  [['VS.p', 'IN.t'], ['IN.t', 'U1.m'], ['U1.p', 'R1.a'], ['R1.a', 'R2.a'], ['R1.b', 'U1.o'], ['U1.o', 'OUT.t'], ['R2.b', 'GND1.g'], ['VS.n', 'GND1.g']],
+), 100);
+
+/** 弛張発振回路。 */
+export const relaxationOscillator = (resistance: number, capacitance: number): CircuitDocument => ({
+  ...createDocument(
+    'relaxation', '弛張発振回路',
+    [
+      part('resistor', 'R1', 320, 100, 0, { params: { resistance } }), part('opamp', 'U1', 320, 200, 0), part('capacitor', 'C1', 200, 300, 90, { params: { capacitance, initialVoltage: 0.1 } }),
+      part('resistor', 'R2', 320, 300, 0, { params: { resistance: 10000 } }), part('resistor', 'R3', 260, 380, 90, { params: { resistance: 10000 } }),
+      part('port', 'OUT', 460, 200, 0, { params: { name: 'OUT' } }), part('port', 'VC', 140, 180, 0, { params: { name: 'VC' } }), part('ground', 'GND1', 200, 460, 0),
+    ],
+    [
+      ['C1.a', 'U1.m'], ['R1.a', 'U1.m'], ['R1.b', 'U1.o'], ['U1.o', 'OUT.t'], ['R2.b', 'U1.o'], ['R2.a', 'U1.p'], ['R3.a', 'U1.p'], ['VC.t', 'C1.a'], ['C1.b', 'GND1.g'], ['R3.b', 'GND1.g'],
+    ],
+  ),
+  transient: { duration: 10 * resistance * capacitance },
+});
+
+/** ウィーンブリッジ発振回路。増幅率は 1 + feedback/10 kΩ。 */
+export const wienCircuit = (feedback: number, resistance: number, capacitance: number, duration = 0.05): CircuitDocument => ({
+  ...createDocument(
+    'wien', 'ウィーンブリッジ発振回路',
+    [
+      part('resistor', 'RG', 160, 180, 180, { params: { resistance: 10000 }, fixed: true, lockedParams: ['resistance'] }),
+      part('resistor', 'RF', 340, 80, 0, { params: { resistance: feedback }, fixed: true }),
+      part('opamp', 'U1', 340, 200, 0, { fixed: true, lockedParams: ['ideal', 'gain', 'bandwidth', 'slewRate', 'highLimit', 'lowLimit', 'offsetVoltage'] }),
+      part('resistor', 'R1', 340, 300, 0, { params: { resistance }, fixed: true }), part('capacitor', 'C1', 460, 300, 0, { params: { capacitance }, fixed: true, lockedParams: ['initialVoltage'] }),
+      part('resistor', 'R2', 260, 400, 90, { params: { resistance }, fixed: true }), part('capacitor', 'C2', 160, 400, 90, { params: { capacitance, initialVoltage: 0.1 }, fixed: true, lockedParams: ['initialVoltage'] }),
+      part('port', 'OUT', 560, 200, 0, { params: { name: 'OUT' }, fixed: true }), part('ground', 'GND1', 80, 480, 0, { fixed: true }),
+    ],
+    [
+      ['RG.b', 'GND1.g'], ['RG.a', 'U1.m'], ['RF.a', 'U1.m'], ['RF.b', 'U1.o'], ['U1.o', 'OUT.t'], ['C1.b', 'OUT.t'], ['R1.b', 'C1.a'], ['R1.a', 'U1.p'],
+      ['R2.a', 'R1.a'], ['C2.a', 'R2.a'], ['R2.b', 'GND1.g'], ['C2.b', 'GND1.g'],
+    ],
+  ),
+  transient: { duration },
+});
+
 export interface Preset {
   id: string;
   title: string;
@@ -474,6 +696,19 @@ export const PRESETS: Preset[] = [
   { id: 'ac-parallel', title: '並列共振', description: '電源の電流が最小になる周波数を探す。', circuit: parallelResonance(1000) },
   { id: 'ac-load', title: '力率の改善', description: 'コンデンサを並列に入れて、電源の電流を減らす。', circuit: unlock(loadCircuit(1e-5)) },
   { id: 'three-phase', title: '三相交流', description: '3つの電流の合計が0になることを確かめる。', circuit: threePhase },
+  { id: 'diode', title: 'ダイオードの特性', description: '電圧、電流、温度の関係を、特性曲線と負荷線で見る。', circuit: unlock(diodeCircuit(5, 1000)) },
+  { id: 'rectifier', title: '半波整流', description: '交流の片側だけを取り出す。', circuit: unlock(rectifierCircuit(null)) },
+  { id: 'smoothing', title: '平滑回路', description: 'コンデンサで、整流した電圧の変動を小さくする。', circuit: unlock(rectifierCircuit(1e-4)) },
+  { id: 'bridge-rectifier', title: '全波整流', description: '4個のダイオードで、交流の両側を使う。', circuit: bridgeRectifier(1e-4) },
+  { id: 'zener', title: '定電圧回路', description: '電源と負荷を変えても、出力がほぼ一定になることを確かめる。', circuit: zenerCircuit },
+  { id: 'solar', title: '太陽電池の等価回路', description: '負荷を掃引して、取り出せる電力が最大になる点を探す。', circuit: solarCircuit },
+  { id: 'transistor-switch', title: 'トランジスタのスイッチ', description: '小さなベース電流で、大きな電流を開閉する。', circuit: unlock(switchingCircuit(3.3, 470)) },
+  { id: 'mosfet', title: 'MOSFETの動作領域', description: 'ゲート電圧を変えて、線形領域と飽和領域を比べる。', circuit: mosfetCircuit },
+  { id: 'common-emitter', title: 'エミッタ接地増幅回路', description: '動作点、増幅率、波形のひずみを調べる。', circuit: unlock(commonEmitter(0.005)) },
+  { id: 'inverting', title: '反転増幅回路', description: '増幅率、周波数特性、出力の飽和を調べる。', circuit: unlock(invertingAmp(0.5, 1000, 10000, false)) },
+  { id: 'schmitt', title: 'ヒステリシスのあるコンパレータ', description: '入力が上がるときと下がるときの、切り替わる電圧を比べる。', circuit: schmittCircuit },
+  { id: 'relaxation', title: '弛張発振回路', description: '抵抗と静電容量を変えて、周期の変化を調べる。', circuit: relaxationOscillator(10000, 1e-7) },
+  { id: 'wien', title: 'ウィーンブリッジ発振回路', description: '増幅率3を境に、振動が消えるか育つかを調べる。', circuit: unlock(wienCircuit(21000, 16000, 1e-8)) },
   { id: 'bridge', title: 'ブリッジ回路', description: '平衡条件と中央の電流を調べる。', circuit: bridgeCircuit },
   { id: 'bench', title: '合成抵抗の測定', description: '抵抗を追加してA-B間の抵抗を測る。', circuit: unlock(resistanceBench()) },
 ];

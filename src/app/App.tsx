@@ -13,7 +13,7 @@ import { href, useRoute } from './router';
 import { useSettings, type FontSize, type Theme } from './settings';
 
 const NAV: Array<[string, string]> = [
-  ['', 'ダッシュボード'], ['curriculum', 'カリキュラム'], ['lab', '実験室'], ['field', '電磁気実験'], ['review', '復習'], ['reference', '資料'], ['records', '学習記録'],
+  ['', 'ダッシュボード'], ['curriculum', 'カリキュラム'], ['lab', '実験室'], ['field', '物理実験'], ['review', '復習'], ['reference', '資料'], ['records', '学習記録'],
 ];
 
 export function App() {

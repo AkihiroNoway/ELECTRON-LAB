@@ -356,6 +356,13 @@ tbody th { font-weight: normal; }
 .field-canvas .orbit { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
 .field-canvas .magnet rect { stroke: var(--text); stroke-width: 1.2; } .field-canvas .magnet .n { fill: var(--s2); } .field-canvas .magnet .s { fill: var(--s1); }
 .field-canvas .magnet text { fill: #fff; stroke: none; font-weight: bold; text-anchor: middle; dominant-baseline: central; }
+.field-canvas .region-p { fill: var(--s2); opacity: .1; } .field-canvas .region-n { fill: var(--s1); opacity: .1; }
+.field-canvas .depletion { fill: var(--surface); stroke: var(--s3); stroke-width: 2; stroke-dasharray: 5 3; }
+.field-canvas .boundary { stroke: var(--text); }
+.field-canvas .carrier circle { stroke-width: 1.5; fill: var(--surface); } .field-canvas .carrier.hole circle { stroke: var(--s2); } .field-canvas .carrier.electron circle { fill: var(--s1); stroke: var(--s1); }
+.field-canvas .ion rect { fill: none; stroke: var(--line-strong); }
+.field-canvas :is(.carrier, .ion) text { font-size: 11px; text-anchor: middle; dominant-baseline: central; stroke: none; } .field-canvas .carrier.electron text { fill: #fff; }
+.field-canvas .band { stroke: var(--text); stroke-width: 2.2; } .field-canvas .fermi { stroke: var(--s2); stroke-width: 1.8; stroke-dasharray: 7 4; }
 .field-canvas .wave-e { stroke: var(--s1); stroke-width: 2.2; } .field-canvas .wave-b { stroke: var(--s2); stroke-width: 2; stroke-dasharray: 7 4; }
 .body-item { border-bottom: 1px solid var(--line); margin-bottom: .3rem; }
 .body-item button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }

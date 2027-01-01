@@ -1,5 +1,5 @@
 import type { Quantity } from '../content/schema';
-import { COMPONENT_LIBRARY, type NumberParamSpec } from '../engine/circuit/library';
+import { COMPONENT_LIBRARY, isParamUsed, type NumberParamSpec } from '../engine/circuit/library';
 import { hasAcSource, METER_KINDS, type CircuitDocument } from '../engine/circuit/types';
 import { simulateSteady } from '../engine/ac/simulateAc';
 import type { Unit } from '../engine/units/si';
@@ -31,7 +31,7 @@ export function sweepTargets(doc: CircuitDocument): SweepTarget[] {
     !c.enabled || c.hidden || c.kind === 'switch'
       ? []
       : COMPONENT_LIBRARY[c.kind].params.flatMap((spec) =>
-          spec.type === 'number' && !spec.key.startsWith('initial') && !c.lockedParams?.includes(spec.key)
+          spec.type === 'number' && !spec.key.startsWith('initial') && isParamUsed(c, spec.key) && !c.lockedParams?.includes(spec.key)
             // 理想測定器の内部抵抗は計算に使われないため、変えても結果が変わらない。
             && !(METER_KINDS.includes(c.kind) && c.params.ideal === true)
             ? [{ key: `${c.id}.${spec.key}`, component: c.id, param: spec.key, label: `${c.label} ${spec.label}`, unit: spec.unit, spec }]
@@ -72,9 +72,19 @@ export function sweepOutputs(doc: CircuitDocument): SweepOutput[] {
         return [make('elementVoltage', '端子電圧', 'V'), make('sourceCurrent', '供給電流', 'A'), make('sourcePower', '供給電力', 'W')];
       case 'resistor':
       case 'led':
+      case 'diode':
+      case 'zener':
       case 'capacitor':
       case 'inductor':
         return [make('elementVoltage', '電圧', 'V'), make('elementCurrent', '電流', 'A'), make('elementPower', '電力', 'W')];
+      case 'npn':
+      case 'pnp':
+        return [make('elementVoltage', 'VCE', 'V'), make('elementCurrent', 'IC', 'A'), make('elementPower', '電力', 'W')];
+      case 'nmos':
+      case 'pmos':
+        return [make('elementVoltage', 'VDS', 'V'), make('elementCurrent', 'ID', 'A'), make('elementPower', '電力', 'W')];
+      case 'opamp':
+        return [make('elementVoltage', '出力電圧', 'V'), make('sourceCurrent', '出力電流', 'A')];
       default:
         return [];
     }

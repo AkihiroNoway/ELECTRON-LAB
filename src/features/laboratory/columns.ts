@@ -19,6 +19,7 @@ const CONDITION_KEYS: Record<string, { name: string; unit: Unit }> = {
   capacitance: { name: '静電容量', unit: 'F' },
   inductance: { name: 'インダクタンス', unit: 'H' },
   resistance: { name: '抵抗値', unit: 'Ω' },
+  temperature: { name: '温度', unit: '℃' },
 };
 
 /** 交流の定常状態を、実効値で記録した行か。 */

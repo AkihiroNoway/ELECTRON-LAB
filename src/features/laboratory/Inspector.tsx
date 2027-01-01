@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Formula } from '../../components/Math';
-import { COMPONENT_LIBRARY, validateParam, type NumberParamSpec } from '../../engine/circuit/library';
+import { COMPONENT_LIBRARY, isParamUsed, validateParam, type NumberParamSpec } from '../../engine/circuit/library';
 import { isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitComponent, type SimulationResult } from '../../engine/circuit/types';
 import { formatSI, parseQuantity } from '../../engine/units/si';
+import { quantitiesOf, regionText } from './device';
 import { useLab } from './store';
 
 export function Inspector({ sim, effective = false }: { sim: SimulationResult | null; effective?: boolean }) {
@@ -39,6 +40,8 @@ export function Inspector({ sim, effective = false }: { sim: SimulationResult | 
 
   const spec = COMPONENT_LIBRARY[component.kind];
   const visible = !isBlind(doc) || METER_KINDS.includes(component.kind);
+  const names = quantitiesOf(component);
+  const threeTerminal = spec.terminals.length === 3;
   const state = sim?.status === 'ok' && visible ? sim.elements[component.id] : undefined;
 
   return (
@@ -51,6 +54,7 @@ export function Inspector({ sim, effective = false }: { sim: SimulationResult | 
       {!component.hidden && spec.params.map((p) => {
         // 切替えの時刻は、時間変化のある回路だけで意味を持つ。
         if (component.kind === 'switch' && p.key !== 'closed' && !isDynamic(doc)) return null;
+        if (!isParamUsed(component, p.key)) return null;
         if (p.key === 'switchTime' && !component.params.scheduled) return null;
         const locked = component.lockedParams?.includes(p.key) ?? false;
         const value = component.params[p.key];
@@ -96,6 +100,27 @@ export function Inspector({ sim, effective = false }: { sim: SimulationResult | 
             <dd>{formatSI(state.p === null ? null : Math.abs(state.p), 'W')}</dd>
           </div>
         </dl>
+      )}
+      {state && !effective && visible && names && component.kind !== 'opamp' && (
+        <p className="note">動作領域: <strong>{regionText(component, state)}</strong></p>
+      )}
+      {state && threeTerminal && names && (
+        <dl className="readouts">
+          <div><dt>{names.v}{effective && '(実効値)'}</dt><dd>{formatSI(state.v, 'V')}</dd></div>
+          <div><dt>{names.i}{effective && '(実効値)'}</dt><dd>{formatSI(component.kind === 'opamp' && !effective && state.i !== null ? -state.i : state.i, 'A')}</dd></div>
+          {state.control && <div><dt>{names.cv}{effective && '(実効値)'}</dt><dd>{formatSI(state.control.v, 'V')}</dd></div>}
+          {state.control && names.ci && <div><dt>{names.ci}{effective && '(実効値)'}</dt><dd>{formatSI(state.control.i, 'A')}</dd></div>}
+          <div>
+            <dt>{state.p !== null && state.p < 0 ? '供給電力' : '消費電力'}{effective && '(平均)'}</dt>
+            <dd>{formatSI(state.p === null ? null : Math.abs(state.p), 'W')}</dd>
+          </div>
+        </dl>
+      )}
+      {state && component.kind === 'opamp' && !effective && (
+        <p className="note">{regionText(component, state) && `${regionText(component, state)}しています。`}出力電流は、出力端子から流れ出る向きが正です。「入力の差」は、+入力の電位から-入力の電位を引いた値です。</p>
+      )}
+      {state && threeTerminal && component.kind !== 'opamp' && !effective && (
+        <p className="note">電圧は{spec.terminals[2]!.label}を基準にした値、電流は部品へ流れ込む向きが正です。PNPとPチャネルでは、どちらも負になります。</p>
       )}
       {state && !effective && spec.terminals.length === 2 && (
         <p className="note">

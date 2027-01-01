@@ -18,16 +18,10 @@ import { LabShell } from '../laboratory/LabShell';
 import { emptyDocument, useLab, type Restriction } from '../laboratory/store';
 import { StepPanel } from './StepPanel';
 
-/** この手順で使う回路を定義している手順。回路を指定しない手順は、直前の回路を引き継ぐ。 */
-export function circuitOwner(mission: Mission, stepId: string): MissionStep | undefined {
+/** この手順で使う回路か場の実験を定義している手順。どちらも指定しない手順は、直前のものを引き継ぐ。 */
+export function workspaceOwner(mission: Mission, stepId: string): MissionStep | undefined {
   const index = mission.steps.findIndex((s) => s.id === stepId);
-  return mission.steps.slice(0, index + 1).reverse().find((s) => s.circuit);
-}
-
-/** この手順で使う場の実験を定義している手順。 */
-export function sceneOwner(mission: Mission, stepId: string): MissionStep | undefined {
-  const index = mission.steps.findIndex((s) => s.id === stepId);
-  return mission.steps.slice(0, index + 1).reverse().find((s) => s.scene);
+  return mission.steps.slice(0, index + 1).reverse().find((s) => s.circuit ?? s.scene);
 }
 
 const restrictionOf = (step: MissionStep): Restriction =>
@@ -53,7 +47,7 @@ type Tab = 'task' | 'explanation';
 
 function MissionWorkspace({ mission, progress, step }: { mission: Mission; progress: MissionProgress; step: MissionStep }) {
   const [tab, setTab] = useState<Tab>('task');
-  const Workspace = mission.steps.some((s) => s.scene) ? FieldWorkspace : CircuitWorkspace;
+  const Workspace = workspaceOwner(mission, step.id)?.scene ? FieldWorkspace : CircuitWorkspace;
   return (
     <Workspace
       mission={mission}
@@ -90,7 +84,7 @@ interface WorkspaceProps {
 }
 
 function CircuitWorkspace({ mission, step, conceal, left, right }: WorkspaceProps) {
-  const owner = circuitOwner(mission, step.id);
+  const owner = workspaceOwner(mission, step.id);
   const ownerId = owner?.id ?? null;
 
   useWorkingCopy(`${mission.id}/${ownerId}`, {
@@ -119,7 +113,7 @@ function CircuitWorkspace({ mission, step, conceal, left, right }: WorkspaceProp
 }
 
 function FieldWorkspace({ mission, step, conceal, left, right }: WorkspaceProps) {
-  const owner = sceneOwner(mission, step.id);
+  const owner = workspaceOwner(mission, step.id);
   const ownerId = owner?.id ?? null;
 
   useWorkingCopy(`${mission.id}/${ownerId}`, {

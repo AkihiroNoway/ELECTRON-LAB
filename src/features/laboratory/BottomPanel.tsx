@@ -11,24 +11,28 @@ import { db } from '../../storage/db';
 import { dateStamp, downloadText } from '../../utils/download';
 import { AcPanel } from './AcPanel';
 import { buildColumns, isEffective, linearFit, toCsv, type Column } from './columns';
+import { CharacteristicPanel } from './CharacteristicPanel';
 import { ComparePanel } from './ComparePanel';
+import { quantitiesOf } from './device';
 import { ScopePanel } from './ScopePanel';
 import { useLab } from './store';
 import { SweepPanel } from './SweepPanel';
 
-type Tab = 'scope' | 'ac' | 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
+type Tab = 'curve' | 'scope' | 'ac' | 'records' | 'graph' | 'compare' | 'sweep' | 'diagnostics' | 'basis';
 
 export function BottomPanel({ conceal, sim, run, time, ac, rows, context, stepId }: { conceal: boolean; sim: SimulationResult | null; run: TransientResult | null; time: number | null; ac: AcResult | null; rows: MeasurementRow[]; context: string; stepId: string | null }) {
   const dynamic = useLab((s) => isDynamic(s.doc));
   const alternating = useLab((s) => hasAcSource(s.doc));
+  const curved = useLab((s) => s.doc.components.some((c) => c.enabled && quantitiesOf(c) !== null && c.kind !== 'opamp'));
   const [chosen, setTab] = useState<Tab | null>(null);
   // 波形の欄は、時間変化のある回路だけに出す。
-  const tab: Tab = chosen === null || (chosen === 'scope' && !dynamic) || (chosen === 'ac' && !alternating) ? (dynamic ? 'scope' : 'records') : chosen;
+  const tab: Tab = chosen === null || (chosen === 'scope' && !dynamic) || (chosen === 'ac' && !alternating) || (chosen === 'curve' && !curved) ? (dynamic ? 'scope' : 'records') : chosen;
   const problems = sim?.diagnostics ?? [];
   const columns = useMemo(() => buildColumns(rows), [rows]);
   const tabs: Array<[Tab, string]> = [
     ...(dynamic ? [['scope', '波形'] as [Tab, string]] : []),
     ...(alternating ? [['ac', 'フェーザと電力'] as [Tab, string]] : []),
+    ...(curved ? [['curve', '特性曲線'] as [Tab, string]] : []),
     ['records', `測定記録(${rows.length})`],
     ['graph', 'グラフ'],
     ['compare', '記録の比較'],
@@ -54,6 +58,7 @@ export function BottomPanel({ conceal, sim, run, time, ac, rows, context, stepId
       <div className="tab-body" role="tabpanel">
         {tab === 'scope' && (conceal ? <p className="empty">予測を記録すると、波形と時間の操作を使えます。</p> : <ScopePanel run={run} />)}
         {tab === 'ac' && (conceal ? <p className="empty">予測を記録すると、フェーザ図と電力を見られます。</p> : <AcPanel ac={ac} />)}
+        {tab === 'curve' && (conceal ? <p className="empty">予測を記録すると、特性曲線を見られます。</p> : <CharacteristicPanel point={ac ? dcPoint(ac, sim) : sim} />)}
         {tab === 'records' && <Records rows={rows} columns={columns} />}
         {tab === 'graph' && <Graph rows={rows} columns={columns} />}
         {tab === 'compare' && <ComparePanel rows={rows} columns={columns} />}
@@ -63,6 +68,12 @@ export function BottomPanel({ conceal, sim, run, time, ac, rows, context, stepId
       </div>
     </div>
   );
+}
+
+/** 交流の計算の基準にした、直流の動作点。 */
+function dcPoint(ac: AcResult, sim: SimulationResult | null): SimulationResult | null {
+  if (!sim || ac.status !== 'ok') return null;
+  return { ...sim, elements: Object.fromEntries(Object.entries(ac.dc.elements).map(([id, s]) => [id, { ...s, p: null }])) };
 }
 
 export function Records({ rows, columns }: { rows: MeasurementRow[]; columns: Column[] }) {
@@ -204,11 +215,11 @@ function Basis({ sim, run, ac }: { sim: SimulationResult | null; run: TransientR
     <div className="basis">
       <dl className="about">
         <dt>分類</dt><dd>理想化された物理モデルの数値解析({ac ? '交流の定常状態' : run ? '時間変化' : '直流定常状態'})</dd>
-        <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。LEDがある場合は、導通と非導通を仮定して解き、仮定と矛盾しない解だけを採用する。</dd>
+        <dt>解析方法</dt><dd>修正節点解析(MNA)。各節点の電流則と、電圧源の式を連立して解く。定電圧降下モデルのLEDとダイオードは、導通と非導通を仮定して解き、仮定と矛盾しない解だけを採用する。指数関数モデルとトランジスタは、特性を接線で置き換えて解くことをくり返す(ニュートン法)。</dd>
         {ac && (
           <>
             <dt>交流の計算</dt>
-            <dd>正弦波を大きさと位相を持つ複素数(フェーザ)で表し、コンデンサを1/(jωC)、コイルをjωLのインピーダンスとして、複素数の連立方程式を解く。周波数の異なる電源と直流電源は、成分ごとに解いて重ね合わせる。</dd>
+            <dd>正弦波を大きさと位相を持つ複素数(フェーザ)で表し、コンデンサを1/(jωC)、コイルをjωLのインピーダンスとして、複素数の連立方程式を解く。周波数の異なる電源と直流電源は、成分ごとに解いて重ね合わせる。トランジスタ、指数関数モデルのダイオードは、直流の動作点での接線の傾きで置き換えた小信号の近似である。</dd>
           </>
         )}
         {run && !ac && (
@@ -221,8 +232,8 @@ function Basis({ sim, run, ac }: { sim: SimulationResult | null; run: TransientR
         <dd>
           <Formula latex={'\\begin{bmatrix} G & B \\\\ C & D \\end{bmatrix}\\begin{bmatrix} v \\\\ i \\end{bmatrix} = \\begin{bmatrix} I_s \\\\ E \\end{bmatrix}'} block />
         </dd>
-        <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。LEDは、導通中の電圧が「順方向電圧 + 導通時の抵抗×電流」になる定電圧降下モデル。</dd>
-        <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、スイッチの切替えにかかる時間、コンデンサの漏れ電流、コイルの磁気飽和。</dd>
+        <dt>仮定</dt><dd>抵抗値は温度や電圧によらず一定。導線と閉じたスイッチの抵抗は0。定電圧降下モデルのLEDとダイオードは、導通中の電圧が「順方向電圧 + 導通時の抵抗×電流」になる。オペアンプの入力電流と出力抵抗は0。</dd>
+        <dt>無視している現象</dt><dd>温度上昇、公差、ノイズ、寄生容量と寄生インダクタンス、半導体の接合容量と自己発熱、スイッチの切替えにかかる時間、コンデンサの漏れ電流、コイルの磁気飽和。</dd>
         <dt>数値誤差</dt>
         <dd>
           {q

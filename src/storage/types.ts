@@ -102,8 +102,9 @@ export const BACKUP_FORMAT = 'electron-lab-backup';
  * 版3: コンデンサ、コイル、計算する時間(transient)、スイッチの切替え時刻を追加した。
  * 版4: 交流電源と、測定記録の位相(phase)を追加した。
  * 版5: 場の実験の作業内容(scenes)、保存した実験(fields)、測定値(values)を追加した。
+ * 版6: ダイオード、トランジスタ、オペアンプ、LEDのモデルの選択、過渡計算を動作点から始める設定(fromSteady)を追加した。
  */
-export const BACKUP_VERSION = 5;
+export const BACKUP_VERSION = 6;
 
 export const backupSchema = z.object({
   format: z.literal(BACKUP_FORMAT),

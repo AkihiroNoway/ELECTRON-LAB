@@ -5,7 +5,7 @@ import { isBlind } from '../../engine/circuit/types';
 import { isAllowed, useLab } from './store';
 import { ComponentSymbol } from './Symbol';
 
-const CATEGORIES = ['基本部品', '電源', '半導体', '測定器', '補助'] as const;
+const CATEGORIES = ['基本部品', '電源', '半導体', 'アナログ', '測定器', '補助'] as const;
 const KINDS = Object.values(COMPONENT_LIBRARY);
 
 export function Palette() {
@@ -49,7 +49,7 @@ export function Palette() {
                       }}
                       onClick={(e) => activate(k.kind, e.detail === 0)}
                     >
-                      <svg viewBox="-44 -26 88 52" aria-hidden="true">
+                      <svg viewBox={k.terminals.length === 3 ? '-44 -44 88 88' : '-44 -26 88 52'} aria-hidden="true">
                         {k.kind === 'junction' ? (
                           <circle r="5" className="junction" />
                         ) : (

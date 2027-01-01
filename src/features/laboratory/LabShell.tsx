@@ -114,7 +114,8 @@ export function LabShell({ context, stepId, conceal = false, toolbar, left, righ
     [doc, run, operated, settled],
   );
   useShortcuts();
-  const rows = useLiveQuery(() => db.measurements.where('context').equals(context).sortBy('at'), [context]) ?? [];
+  // 場の実験の記録は、条件も測る量も違うため、同じ表に混ぜない。
+  const rows = useLiveQuery(() => db.measurements.where('context').equals(context).filter((r) => r.scene === undefined).sortBy('at'), [context]) ?? [];
   const canUndo = useLab((l) => l.past.length > 0);
   const canRedo = useLab((l) => l.future.length > 0);
   const hasSelection = useLab((l) => l.selection.length > 0);

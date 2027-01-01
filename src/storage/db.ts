@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { MeasurementRow } from '../assessment/evaluate';
-import { addScenes, addSwitchSchedules } from './migrate';
+import { addLedModels, addScenes, addSwitchSchedules } from './migrate';
 import type { Attempt, MissionProgress, ReviewItem, SavedCircuit, SavedScene, SelfExplanation, StudySession } from './types';
 
 /** 学習データはすべて端末内のIndexedDBに保存し、外部へ送信しない。 */
@@ -40,6 +40,14 @@ export class LabDatabase extends Dexie {
     this.version(5).stores({ fields: 'id, updatedAt' }).upgrade((tx) => tx.table('progress').toCollection().modify((value, ref) => {
       ref.value = addScenes(value);
     }));
+    // 版6で、LEDにモデルの選択を加えた。
+    this.version(6).upgrade(async (tx) => {
+      for (const name of ['progress', 'circuits']) {
+        await tx.table(name).toCollection().modify((value, ref) => {
+          ref.value = addLedModels(value);
+        });
+      }
+    });
   }
 }
 

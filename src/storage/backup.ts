@@ -1,5 +1,5 @@
 import { db as defaultDb, type LabDatabase } from './db';
-import { addScenes, addSwitchSchedules } from './migrate';
+import { addLedModels, addScenes, addSwitchSchedules } from './migrate';
 import { BACKUP_FORMAT, BACKUP_VERSION, backupSchema, type Backup } from './types';
 
 export async function exportBackup(db: LabDatabase = defaultDb): Promise<Backup> {
@@ -37,6 +37,8 @@ const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string
     const progress = Array.isArray(data?.progress) ? data.progress.map((p: unknown) => (typeof p === 'object' && p !== null ? addScenes(p) : p)) : data?.progress;
     return { ...raw, version: 5, data: { fields: [], ...data, progress } };
   },
+  // 版6でLEDに、モデルの選択が増えた。
+  5: (raw) => ({ ...addLedModels(raw), version: 6 }),
 };
 
 export type ParseBackupResult = { ok: true; backup: Backup } | { ok: false; error: string };

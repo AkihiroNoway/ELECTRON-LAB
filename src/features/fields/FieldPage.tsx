@@ -16,7 +16,7 @@ import { emptyScene, useField } from './store';
 const WORKING_ID = '__working__';
 const isKind = (value: string | undefined): value is FieldKind => value !== undefined && Object.hasOwn(FIELD_KINDS, value);
 
-/** 電磁気の自由実験。回路の自由実験室と同じく、用意された条件、保存した実験、作業中の内容を開ける。 */
+/** 電磁気とPN接合の自由実験。回路の自由実験室と同じく、用意された条件、保存した実験、作業中の内容を開ける。 */
 export function FieldPage({ source, id }: { source: string | undefined; id: string | undefined }) {
   const name = useField((s) => s.scene.name);
   const kind = useField((s) => s.scene.kind);

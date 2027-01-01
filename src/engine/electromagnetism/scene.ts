@@ -1,10 +1,11 @@
 import type { Unit } from '../units/si';
 import { LIGHT_SPEED } from './constants';
 import { generatorEmf, gyroPeriod, gyroRadius, kineticEnergy, magnetEmf, magnetFlux, particleAt, peakMagnetEmf, planeWave, type Generator, type MovingMagnet, type Particle } from './motion';
+import { junctionState, type Junction } from '../semiconductor/junction';
 import { circulation, electricField, electricFlux, electricPotential, enclosed, forceOnCharge, forceOnWire, magneticField, type Body } from './static';
 
 /** 場の実験の種類。 */
-export type FieldKind = 'charges' | 'wires' | 'particle' | 'magnet' | 'generator' | 'wave';
+export type FieldKind = 'charges' | 'wires' | 'particle' | 'magnet' | 'generator' | 'wave' | 'junction';
 
 /** 保存と判定の対象となる、場の実験の条件。値はすべてSI基本単位(角度は度、粒子の電荷と質量はeとu)で持つ。 */
 export interface FieldScene {
@@ -138,6 +139,21 @@ export const FIELD_KINDS: Record<FieldKind, KindSpec> = {
     ignored: 'アンテナの近くの場、反射、吸収、分散。',
     picture: '横軸は進む向きの位置で、1 mの範囲を表示する。波長が3 cmより短いか、10 mより長いときは、2波長分を表示する。磁場は電場と進む向きの両方に垂直だが、見やすいように同じ平面に別の線で描く。縦の高さは、振幅を一定の高さにそろえている。',
   },
+  junction: {
+    title: 'PN接合(シリコン)',
+    params: [
+      { key: 'acceptors', label: 'p型の不純物密度', unit: 'm⁻³', min: 1e19, max: 1e25, default: 1e22, slider: { min: 1e20, max: 1e24, log: true } },
+      { key: 'donors', label: 'n型の不純物密度', unit: 'm⁻³', min: 1e19, max: 1e25, default: 1e22, slider: { min: 1e20, max: 1e24, log: true } },
+      { key: 'bias', label: '加える電圧(p側が正)', unit: 'V', min: -100, max: 1, default: 0, slider: { min: -10, max: 0.6, step: 0.05 } },
+      { key: 'temperature', label: '温度', unit: '℃', min: -50, max: 200, default: 27, slider: { min: -50, max: 150, step: 1 } },
+    ],
+    body: null,
+    classification: '理想化した物理モデル(空乏近似)の解析解。',
+    equations: ['V_{bi} = \\frac{kT}{q}\\ln\\frac{N_A N_D}{n_i^2}', 'W = \\sqrt{\\frac{2\\varepsilon(V_{bi}-V)}{q}\\left(\\frac{1}{N_A}+\\frac{1}{N_D}\\right)}', 'p_n = \\frac{n_i^2}{N_D}e^{qV/kT}'],
+    assumptions: '不純物密度は、接合面を境に階段状に変わる。空乏層にはキャリアがなく、外側は電気的に中性とする。シリコンの禁制帯の幅は1.12 eV、比誘電率は11.7、真性キャリア密度は300 Kで1×10¹⁶ m⁻³とする。',
+    ignored: '空乏層の端でキャリア密度がなめらかに変わること、高濃度での禁制帯の幅の変化、降伏、大きな電流での電圧降下。拡散電位に近い順方向電圧では、空乏近似の誤差が大きい。',
+    picture: '上は接合の断面で、色の付いた部分が空乏層である。四角の中の+と-は動けないイオン、丸は動けるキャリアを表し、数は密度に比例しない。下は電子のエネルギーの図(バンド図)で、上に行くほど電子のエネルギーが高い。横の縮尺は空乏層の幅に合わせて段階的に変わるため、目盛りの長さで比べる。',
+  },
 };
 
 export const defaultScene = (kind: FieldKind): Record<string, number> => Object.fromEntries(FIELD_KINDS[kind].params.map((p) => [p.key, p.default]));
@@ -146,6 +162,7 @@ const probe = (s: FieldScene) => ({ x: s.params.probeX!, y: s.params.probeY! });
 export const particleOf = (s: FieldScene): Particle => s.params as unknown as Particle;
 export const magnetOf = (s: FieldScene): MovingMagnet => s.params as unknown as MovingMagnet;
 export const generatorOf = (s: FieldScene): Generator => s.params as unknown as Generator;
+export const junctionOf = (s: FieldScene): Junction => s.params as unknown as Junction;
 export const waveOf = (s: FieldScene) => planeWave(s.params.frequency!, s.params.amplitude!, s.params.permittivity!);
 
 /** 磁石は、コイルの手前からこの距離だけ離れて出発し、同じ距離まで通り過ぎる[m]。 */
@@ -251,6 +268,21 @@ export function measureScene(s: FieldScene, t = 0): FieldMeasure[] {
         { key: 'intensity', label: '単位面積を通る平均の電力', unit: 'W/m²', value: w.intensity },
       ];
     }
+    case 'junction': {
+      const j = junctionState(junctionOf(s));
+      const reason = '加えた電圧が拡散電位以上か、不純物が少なすぎるため、このモデルでは空乏層がありません。';
+      return [
+        { key: 'builtIn', label: '拡散電位', unit: 'V', value: junctionState({ ...junctionOf(s), bias: -1 })?.builtIn ?? null },
+        { key: 'barrier', label: '空乏層の両端の電位差', unit: 'V', value: j?.barrier ?? null, reason },
+        { key: 'width', label: '空乏層の幅', unit: 'm', value: j?.width ?? null },
+        { key: 'pSide', label: 'p側に広がる幅', unit: 'm', value: j?.pSide ?? null },
+        { key: 'nSide', label: 'n側に広がる幅', unit: 'm', value: j?.nSide ?? null },
+        { key: 'field', label: '接合面の電場の大きさ', unit: 'V/m', value: j?.field ?? null },
+        { key: 'capacitance', label: '単位面積あたりの接合容量', unit: 'F/m²', value: j?.capacitance ?? null },
+        { key: 'holes', label: 'n型側の空乏層の端の正孔密度', unit: 'm⁻³', value: j?.holes ?? null },
+        { key: 'electrons', label: 'p型側の空乏層の端の電子密度', unit: 'm⁻³', value: j?.electrons ?? null },
+      ];
+    }
   }
 }
 
@@ -268,6 +300,14 @@ export function sceneWarnings(s: FieldScene): string[] {
     if (s.bodies.length === 0) warnings.push(`${name}が置かれていません。`);
     if (s.bodies.some((a, i) => s.bodies.some((b, k) => k > i && Math.hypot(a.x - b.x, a.y - b.y) < 1e-9))) {
       warnings.push(`同じ位置に重なった${name}があり、その間の力は決まりません。`);
+    }
+  }
+  if (s.kind === 'junction') {
+    const j = junctionState(junctionOf(s));
+    if (!j) warnings.push('加えた電圧が拡散電位以上か、不純物が少なすぎるため、空乏層を計算できません。');
+    else {
+      if (j.barrier < 6 * j.vt) warnings.push('加えた電圧が拡散電位に近く、空乏近似の誤差が大きい条件です。');
+      if (j.field > 3e7) warnings.push('電場が強く、実際のシリコンでは降伏するおそれがある条件です。');
     }
   }
   if (s.kind === 'particle') {

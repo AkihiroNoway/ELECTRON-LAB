@@ -12,6 +12,8 @@ import { PLANNED_MISSIONS, WORLDS } from '../../src/content/worlds';
 import { simulateSteady } from '../../src/engine/ac/simulateAc';
 import { hasAcSource } from '../../src/engine/circuit/types';
 import { simulateDc } from '../../src/engine/dc/simulate';
+import { simulateTransient } from '../../src/engine/transient/simulateTransient';
+import { showsSteady } from '../../src/features/laboratory/timeStore';
 import { sceneWarnings } from '../../src/engine/electromagnetism/scene';
 
 const presetIds = [...PRESETS, ...FIELD_PRESETS].map((p) => p.id);
@@ -106,12 +108,20 @@ describe('例題と設計課題の正しさ', () => {
     for (const p of PRESETS) {
       circuitDocumentSchema.parse(p.circuit);
       // 画面と同じく、交流は定常状態、それ以外は最初の状態を調べる。
-      const sim = hasAcSource(p.circuit) ? simulateSteady(p.circuit) : simulateDc(p.circuit);
+      // 発振回路には安定な動作点がないので、直流の計算はそれを報告し、時間変化は計算できなければならない。
+      if (['relaxation', 'wien'].includes(p.id)) {
+        expect(simulateDc(p.circuit).diagnostics.map((d) => d.code), p.id).toContain('UNSTABLE');
+        expect(simulateTransient(p.circuit).diagnostics.filter((d) => d.severity === 'error'), p.id).toEqual([]);
+        continue;
+      }
+      // 状態が切り替わるコンパレータは、画面でも波形を最初に表示する。
+      expect(showsSteady(null, p.circuit) && p.id === 'schmitt').toBe(false);
+      const sim = p.id === 'schmitt' ? simulateTransient(p.circuit) : hasAcSource(p.circuit) ? simulateSteady(p.circuit) : simulateDc(p.circuit);
       expect(sim.diagnostics.filter((d) => d.severity === 'error'), p.id).toEqual([]);
     }
   });
 
-  it('電磁気実験の用意された条件は、スキーマに合い、注意が出ない', () => {
+  it('物理実験の用意された条件は、スキーマに合い、注意が出ない', () => {
     for (const p of FIELD_PRESETS) {
       fieldSceneSchema.parse(p.scene);
       expect(sceneWarnings(p.scene), p.id).toEqual([]);
@@ -130,7 +140,9 @@ describe('例題と設計課題の正しさ', () => {
           const value = simulateQuestion(q);
           expect(value, `${m.id} ${q.id}`).not.toBeNull();
           // 時間変化の値には、時間刻みによる誤差がある。上限は計算法の誤差の目安(2e-4)とする。
-          const limit = q.simulate && /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9;
+          // 近似の理論値には、教材に明記した差の上限を使う。正解とみなす範囲には、近似の差も収まっていなければならない。
+          if (q.estimate) expect(q.estimate, `${m.id} ${q.id}`).toBeLessThan(q.tolerance);
+          const limit = q.estimate ?? (q.simulate && /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9);
           expect(Math.abs((value! - q.expected) / q.expected), `${m.id} ${s.id} ${q.id}`).toBeLessThan(limit);
           checked++;
         }

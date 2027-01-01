@@ -11,10 +11,11 @@ import {
   type SimulationResult,
   type TerminalRef,
 } from '../../engine/circuit/types';
-import { computeWireCurrents } from '../../engine/circuit/wireCurrents';
+import { computeWireCurrents, terminalCurrents } from '../../engine/circuit/wireCurrents';
 import type { TransientResult } from '../../engine/transient/simulateTransient';
 import { formatSI } from '../../engine/units/si';
-import { flowSegments, junctionDots, routeWires, snap, terminalPosition, type FlowSegment, type Point } from './geometry';
+import { regionText } from './device';
+import { flowSegments, junctionDots, rotate, routeWires, snap, terminalPosition, type FlowSegment, type Point } from './geometry';
 import { useLab } from './store';
 import { ComponentSymbol } from './Symbol';
 
@@ -127,15 +128,23 @@ export function Canvas({ sim, flow = sim, effective = false, run = null, shownDo
     const segments = flowSegments(routes, computeWireCurrents(doc, flow));
     for (const c of doc.components) {
       const terminals = COMPONENT_LIBRARY[c.kind].terminals;
-      const i = flow.elements[c.id]?.i;
-      if (terminals.length === 2 && i) {
-        segments.push({ from: terminalPosition(c, terminals[0]!.id), to: terminalPosition(c, terminals[1]!.id), current: i });
+      const state = flow.elements[c.id];
+      if (terminals.length === 2 && state?.i) {
+        segments.push({ from: terminalPosition(c, terminals[0]!.id), to: terminalPosition(c, terminals[1]!.id), current: state.i });
+      }
+      // トランジスタでは、端子から記号の中心までの導線に流れを描く。
+      if (terminals.length === 3 && c.kind !== 'opamp') {
+        terminalCurrents(c.kind, state).forEach((current, k) => {
+          const { dx, dy, id } = terminals[k]!;
+          const inner = rotate(k === 1 ? { x: -10, y: 0 } : { x: dx, y: dy / 2 }, c.rotation);
+          segments.push({ from: terminalPosition(c, id), to: { x: c.x + inner.x, y: c.y + inner.y }, current });
+        });
       }
     }
     return segments.filter((s) => Math.abs(s.current) > VISIBLE_CURRENT);
   }, [doc, flow, routes, settings.flow, blind]);
   const peak = useMemo(
-    () => (run?.samples ?? []).reduce((max, s) => Object.values(s.elements).reduce((m, e) => Math.max(m, Math.abs(e.i ?? 0)), max), 0),
+    () => (run?.samples ?? []).reduce((max, s) => Object.values(s.elements).reduce((m, e) => Math.max(m, Math.abs(e.i ?? 0), Math.abs(e.control?.i ?? 0)), max), 0),
     [run],
   );
   const strongest = flows.reduce((max, s) => Math.max(max, Math.abs(s.current)), run ? peak : 0);
@@ -454,6 +463,12 @@ function mainValue(c: CircuitComponent, sim: SimulationResult | null, effective:
       return formatSI(c.params.current as number, 'A');
     case 'led':
       return state ? ((state.i ?? 0) > VISIBLE_CURRENT ? '点灯' : '消灯') : `VF ${formatSI(c.params.forwardVoltage as number, 'V')}`;
+    case 'diode':
+      return c.params.exponential ? null : `VF ${formatSI(c.params.forwardVoltage as number, 'V')}`;
+    case 'zener':
+      return `VZ ${formatSI(c.params.zenerVoltage as number, 'V')}`;
+    case 'opamp':
+      return c.params.ideal ? '理想' : null;
     case 'switch':
       return c.params.closed ? '閉' : '開';
     case 'capacitor':
@@ -493,13 +508,25 @@ function ComponentView({ component: c, sim, blind, effective, switchNote, select
   const showCurrent = useSettings((s) => s.showCurrent);
   const showPower = useSettings((s) => s.showPower);
   const isMeter = METER_KINDS.includes(c.kind);
-  const twoTerminal = COMPONENT_LIBRARY[c.kind].terminals.length === 2;
+  const count = COMPONENT_LIBRARY[c.kind].terminals.length;
+  const twoTerminal = count === 2;
+  const threeTerminal = count === 3;
   const vertical = c.rotation === 90 || c.rotation === 270;
   const state = sim?.status === 'ok' ? sim.elements[c.id] : undefined;
 
   const value = mainValue(c, sim, effective);
   const extra: string[] = [];
   if (switchNote) extra.push(switchNote);
+  if (state && threeTerminal && !blind) {
+    const region = effective ? null : regionText(c, state);
+    if (region && c.kind !== 'opamp') extra.push(region);
+    if (region?.includes('飽和') && c.kind === 'opamp') extra.push(region);
+    if (c.kind !== 'opamp') {
+      const mos = c.kind === 'nmos' || c.kind === 'pmos';
+      if (showVoltage) extra.push(`${mos ? 'VDS' : 'VCE'} ${withRms(formatSI(state.v, 'V'), effective)}`);
+      if (showCurrent) extra.push(`${mos ? 'ID' : 'IC'} ${withRms(formatSI(state.i, 'A'), effective)}`);
+    }
+  }
   if (state && twoTerminal && !isMeter && !blind) {
     const values: string[] = [];
     if (showVoltage) values.push(withRms(formatSI(state.v, 'V'), effective));
@@ -511,10 +538,12 @@ function ComponentView({ component: c, sim, blind, effective, switchNote, select
     }
   }
 
-  const anchor = vertical ? 'start' : 'middle';
-  const labelX = vertical ? 24 : 0;
+  // 3端子の部品は、端子のない側に名前を書く。
+  const beside = vertical || (threeTerminal && c.kind !== 'opamp');
+  const anchor = !beside ? 'middle' : threeTerminal && c.rotation === 180 ? 'end' : 'start';
+  const labelX = !beside ? 0 : threeTerminal ? (c.rotation === 180 ? -34 : 34) : 24;
   // 縦向きでは、表示する行数に応じて全体を上へずらし、下の配線と重ならないようにする。
-  const labelY = vertical ? -4 - extra.length * 7 : -24;
+  const labelY = beside ? -4 - extra.length * 7 : threeTerminal ? -42 : -24;
 
   return (
     <g
@@ -524,29 +553,32 @@ function ComponentView({ component: c, sim, blind, effective, switchNote, select
       onPointerDown={onPointerDown}
     >
       <g transform={`rotate(${c.rotation})`}>
-        {twoTerminal ? (
+        {threeTerminal ? (
+          <rect x={-30} y={-34} width={62} height={68} className="hit" />
+        ) : twoTerminal ? (
           <rect x={-30} y={-20} width={60} height={40} className="hit" />
         ) : (
           <rect x={-14} y={c.kind === 'port' ? -30 : -8} width={28} height={34} className="hit" />
         )}
+        {problem && threeTerminal && <rect x={-36} y={-40} width={74} height={80} className="problem-box" />}
         {problem && twoTerminal && <rect x={-34} y={-22} width={68} height={44} className="problem-box" />}
         <ComponentSymbol component={c} />
       </g>
       {c.kind === 'port' && <text className="port-label" y={-17} textAnchor="middle">{value}</text>}
       {c.kind === 'junction' && selected && <circle r={9} className="selection-ring" />}
-      {twoTerminal && (
+      {(twoTerminal || threeTerminal) && (
         <text className="component-label" x={labelX} y={labelY} textAnchor={anchor}>
           <tspan className="name">{c.label}</tspan>
           {isMeter ? (
             vertical && <tspan className="reading" x={labelX} dy={16}>{value}</tspan>
           ) : (
-            <tspan x={vertical ? labelX : undefined} dy={vertical ? 15 : 0} dx={vertical ? undefined : 6}>{value}</tspan>
+            value && <tspan x={beside ? labelX : undefined} dy={beside ? 15 : 0} dx={beside ? undefined : 6}>{value}</tspan>
           )}
         </text>
       )}
       {isMeter && !vertical && <text className="component-label reading" y={36} textAnchor="middle">{value}</text>}
       {extra.map((line, i) => (
-        <text key={line} className="extra" x={labelX} y={(vertical ? labelY + 30 : 30) + i * 14} textAnchor={anchor}>{line}</text>
+        <text key={line} className="extra" x={labelX} y={(beside ? labelY + (value ? 30 : 15) : threeTerminal ? 50 : 30) + i * 14} textAnchor={anchor}>{line}</text>
       ))}
       {!c.enabled && <path d="M-20 -20L20 20M20 -20L-20 20" className="disabled-mark" />}
     </g>

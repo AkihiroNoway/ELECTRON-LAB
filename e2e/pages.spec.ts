@@ -3,9 +3,9 @@ import { expect, test } from './helpers';
 test('カリキュラム全体を表示し、実装済みと未実装を区別する', async ({ page }) => {
   await page.goto('/#/curriculum');
   await expect(page.locator('.world-map .node')).toHaveCount(20);
-  await expect(page.locator('.world-map .node.available')).toHaveCount(6);
-  await page.getByRole('link', { name: /W07 [^、]+、未実装/ }).click();
-  await expect(page.getByText('未実装(Phase 6予定)', { exact: true })).toBeVisible();
+  await expect(page.locator('.world-map .node.available')).toHaveCount(7);
+  await page.getByRole('link', { name: /W08 [^、]+、未実装/ }).click();
+  await expect(page.getByText('未実装(Phase 7予定)', { exact: true })).toBeVisible();
 });
 
 test('誤概念の学習を、予想から再確認まで進められる', async ({ page }) => {

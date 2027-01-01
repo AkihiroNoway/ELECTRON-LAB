@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { contourLines, fieldLines, type Box } from '../../engine/electromagnetism/contours';
 import { COULOMB, MU_0 } from '../../engine/electromagnetism/constants';
 import { generatorEmf, gyroPeriod, magnetEmf, particleAt } from '../../engine/electromagnetism/motion';
-import { generatorOf, magnetOf, magnetPosition, magnetStart, particleOf, sceneDuration, waveOf, type FieldScene } from '../../engine/electromagnetism/scene';
+import { generatorOf, junctionOf, magnetOf, magnetPosition, magnetStart, particleOf, sceneDuration, waveOf, type FieldScene } from '../../engine/electromagnetism/scene';
 import { electricField, electricPotential, forceOnCharge, forceOnWire, magneticField, vectorPotential, type Vec } from '../../engine/electromagnetism/static';
+import { GAP, junctionState, potentialAt } from '../../engine/semiconductor/junction';
 import { formatSI } from '../../engine/units/si';
 import { useField } from './store';
 
@@ -349,6 +350,81 @@ function WaveView({ scene, size, t, conceal }: { scene: FieldScene; size: Size; 
   );
 }
 
+/** PN接合の断面と、バンド図。 */
+function JunctionView({ scene, size, conceal }: { scene: FieldScene; size: Size; conceal: boolean }) {
+  const j = junctionOf(scene);
+  const s = junctionState(j);
+  const [left, width] = [70, size.w - 140];
+  const cx = left + width / 2;
+  if (!s) return <text className="label" x={size.w / 2} y={size.h / 2} textAnchor="middle">この条件では、空乏層がありません。</text>;
+  // 空乏層の変化が見えるよう、縮尺は段階的に変える。
+  const span = niceLength(Math.max(s.pSide, s.nSide) * 2 * 5) || 1e-6;
+  const scale = width / span;
+  const [p, n] = conceal ? [0, 0] : [s.pSide * scale, s.nSide * scale];
+  const [top, h] = [24, size.h * 0.3];
+  const dots = (from: number, to: number, sign: 1 | -1) => {
+    const found: ReactNode[] = [];
+    for (let k = 0; from + 14 + k * 26 < to - 8; k++) {
+      for (let r = 0; r < 3; r++) {
+        const [x, y] = [from + 14 + k * 26, top + h * (0.2 + 0.3 * r) + (k % 2) * h * 0.1];
+        found.push(<g key={`${k}/${r}`} className={`carrier ${sign > 0 ? 'hole' : 'electron'}`}><circle cx={x} cy={y} r={6} /><text x={x} y={y}>{sign > 0 ? '+' : '−'}</text></g>);
+      }
+    }
+    return found;
+  };
+  const ions = (from: number, to: number, sign: 1 | -1) => {
+    const columns = Math.floor((to - from) / 18);
+    return Array.from({ length: columns * 4 }, (_, k) => {
+      const x = from + ((Math.floor(k / 4) + 0.5) * (to - from)) / columns;
+      const y = top + (h * ((k % 4) + 0.5)) / 4;
+      return <g key={k} className="ion"><rect x={x - 6} y={y - 6} width={12} height={12} /><text x={x} y={y}>{sign > 0 ? '+' : '−'}</text></g>;
+    });
+  };
+
+  // 電子のエネルギー[eV]。電位が高いほど低い。
+  const [bandTop, bandBottom] = [top + h + 46, size.h - 34];
+  const center = s.vt * Math.log(j.acceptors / s.ni);
+  const range = GAP + s.barrier;
+  const py = (e: number) => bandTop + ((GAP / 2 - e) / range) * (bandBottom - bandTop);
+  const edge = (offset: number) => pathOf(Array.from({ length: 201 }, (_, k) => {
+    const x = ((k / 200) - 0.5) * span;
+    return { x: left + (k / 200) * width, y: py(offset - potentialAt(j, s, x)) };
+  }));
+  const right = left + width;
+  return (
+    <>
+      <rect className="region-p" x={left} y={top} width={width / 2} height={h} />
+      <rect className="region-n" x={cx} y={top} width={width / 2} height={h} />
+      {!conceal && <rect className="depletion" x={cx - p} y={top} width={p + n} height={h} />}
+      {dots(left, cx - p, 1)}
+      {dots(cx + n, right, -1)}
+      {ions(cx - p, cx, -1)}
+      {ions(cx, cx + n, 1)}
+      <line className="boundary" x1={cx} x2={cx} y1={top} y2={top + h} />
+      <text className="label" x={left} y={top - 8}>p型(正孔が多い)</text>
+      <text className="label" x={right} y={top - 8} textAnchor="end">n型(電子が多い)</text>
+      {!conceal && (
+        <>
+          <g className="dimension">
+            <path d={`M${cx - p} ${top + h + 4} V${top + h + 16} M${cx + n} ${top + h + 4} V${top + h + 16} M${cx - p} ${top + h + 10} H${cx + n}`} />
+            <text x={cx + n + 8} y={top + h + 15}>空乏層 {formatSI(s.width, 'm', 3)}</text>
+          </g>
+          <path className="band" d={edge(GAP / 2)} />
+          <path className="band" d={edge(-GAP / 2)} />
+          <path className="fermi" d={`M${left} ${py(-center)} H${cx - p}`} />
+          <path className="fermi" d={`M${cx + n} ${py(-center + j.bias)} H${right}`} />
+          <text className="label" x={left} y={py(GAP / 2) - 7}>伝導帯の下端</text>
+          <text className="label" x={left} y={py(-GAP / 2) + 17}>価電子帯の上端</text>
+          <text className="label" x={right} y={py(-center + j.bias) + 17} textAnchor="end">フェルミ準位</text>
+          <Arrow x={right + 14} y={py(GAP / 2 - s.barrier)} dx={0} dy={py(GAP / 2) - py(GAP / 2 - s.barrier)} className="force" />
+          <text className="label" x={right + 62} y={py(GAP / 2) - 7} textAnchor="end">障壁 {formatSI(s.barrier, 'eV', 3)}</text>
+          <Ruler scale={scale} size={size} />
+        </>
+      )}
+    </>
+  );
+}
+
 const LAYERS: Array<[keyof Layers, { charges: string; wires: string | null }]> = [
   ['lines', { charges: '電気力線', wires: '磁力線' }],
   ['contours', { charges: '等電位線', wires: null }],
@@ -378,6 +454,7 @@ export function FieldCanvas({ scene, time, conceal }: { scene: FieldScene; time:
           {kind === 'particle' && <ParticleView scene={scene} size={size} t={t} conceal={conceal} />}
           {kind === 'magnet' && <MagnetView scene={scene} size={size} t={t} conceal={conceal} />}
           {kind === 'generator' && <GeneratorView scene={scene} size={size} t={t} conceal={conceal} />}
+          {kind === 'junction' && <JunctionView scene={scene} size={size} conceal={conceal} />}
           {kind === 'wave' && <WaveView scene={scene} size={size} t={t} conceal={conceal} />}
         </svg>
       </div>

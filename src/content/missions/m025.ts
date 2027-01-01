@@ -1,0 +1,222 @@
+import { invertingAmp, sensorAmp } from '../presets';
+
+const db = (gain: number) => 20 * Math.log10(gain);
+const fast = invertingAmp(0.05, 1e5, 10000, false);
+
+export const m025 = {
+  id: 'M025',
+  version: 1,
+  title: 'オペアンプで、微弱な信号を広い帯域で増幅せよ',
+  world: 'W07',
+  difficulty: 4,
+  prerequisites: ['M014', 'M024'],
+  objectives: [
+    '負帰還がかかったオペアンプの増幅率を、抵抗の比から求められる。',
+    '「2つの入力の電位が等しい」とみなせる条件を説明できる。',
+    '利得帯域幅積から、増幅率と帯域の関係を予測し、回路の段数を選べる。',
+  ],
+  background:
+    'オペアンプ自身の増幅率は10万倍以上あるが、品物ごとに大きくばらつき、周波数が上がると急に下がる。それなのに、なぜ正確な10倍の増幅器を作れるのだろうか。',
+  fixedConditions: ['利得帯域幅積は1 MHz、開ループ利得は10万倍とする。', '出力の範囲は-12～12 V。', 'オペアンプの入力電流は0とする。'],
+  variables: ['帰還抵抗', '周波数', '段数'],
+  estimatedMinutes: 45,
+  steps: [
+    {
+      type: 'observe',
+      id: 's1',
+      title: '帰還抵抗を変えて出力を測る',
+      lessonStep: 4,
+      required: true,
+      skills: ['analog', 'measurement'],
+      circuit: invertingAmp(0.5, 1000, 2000, true),
+      body: 'R1は1 kΩ、入力は振幅0.5 Vである。R2を3種類以上変えて、出力VM1を記録しよう。R2とVM1は、どのような関係になるだろうか。「波形」で、入力と出力の向きも比べよう。',
+      records: [{ label: 'R2を3種類以上記録', component: 'R2', param: 'resistance', distinct: 3, minMeters: 1 }],
+      hints: [
+        '2 kΩ、5 kΩ、10 kΩなどで比べる。',
+        'VM1の表示は実効値である。',
+        '出力の振幅 ÷ 入力の振幅を計算する。',
+        '比は、R2/R1と等しくなるはずである。',
+        '10 kΩで、出力の実効値は3.54 V(振幅5 V)。向きは入力と逆になる。',
+      ],
+    },
+    {
+      type: 'predict',
+      id: 's2',
+      title: '出力と、R1の電流を予測する',
+      lessonStep: 6,
+      required: true,
+      skills: ['analog'],
+      circuit: invertingAmp(0.5, 1000, 2000, true),
+      body: 'R2を15 kΩにする。+入力は接地されている。負帰還により、-入力の電位もほぼ0 Vになると考えて計算しよう。',
+      questions: [
+        {
+          id: 'q1', prompt: '出力VM1の実効値', unit: 'V', expected: 7.5 / Math.SQRT2, tolerance: 0.02,
+          solution: '振幅は $0.5 \\times 15 = 7.5$ V。実効値は $7.5/\\sqrt{2} = 5.30$ V。',
+          pitfalls: [{ value: 7.5, feedback: '振幅を答えている。電圧計は実効値を示す。' }, { value: 8 / Math.SQRT2, feedback: '非反転増幅回路の増幅率 1 + R2/R1 を使っている。' }],
+          simulate: { circuit: invertingAmp(0.5, 1000, 15000, true), quantity: { kind: 'elementVoltage', component: 'VM1' } },
+        },
+        {
+          id: 'q2', prompt: 'R1の電流の実効値', unit: 'A', expected: 0.5e-3 / Math.SQRT2, tolerance: 0.02,
+          solution: '-入力が0 Vなので、R1には入力の電圧がそのままかかる。振幅0.5 mA、実効値0.354 mA。',
+          pitfalls: [{ value: 0.5 / 16000 / Math.SQRT2, feedback: 'R1とR2の直列とみなしている。-入力の電位は、出力によって0 Vに保たれている。' }],
+          simulate: { circuit: invertingAmp(0.5, 1000, 15000, true), quantity: { kind: 'elementCurrent', component: 'R1' } },
+        },
+      ],
+    },
+    {
+      type: 'compare',
+      id: 's3',
+      title: '予測と結果を比べる',
+      lessonStep: 8,
+      required: true,
+      skills: ['analog'],
+      body: 'U1の「モデル」を非理想に切り替えても、1 kHzではほとんど変わらないことを確かめよう。',
+      predictStep: 's2',
+      commentary:
+        '-入力の電位が上がると、出力が大きく下がり、R2を通して-入力を引き下げる。オペアンプの増幅率が非常に大きいため、2つの入力の差がごくわずかで必要な出力が出る。増幅率を決めるのは、ばらつきの大きいオペアンプではなく、抵抗の比である。',
+    },
+    {
+      type: 'numeric',
+      id: 's4',
+      title: '高い周波数での増幅率',
+      lessonStep: 10,
+      required: true,
+      skills: ['analog', 'ac'],
+      circuit: fast,
+      body: '非理想のモデルで、100 kHzの信号を加える。オペアンプの開ループ利得は、100 kHzでは $1\\,\\mathrm{MHz}/100\\,\\mathrm{kHz} = 10$ 倍に下がり、位相が約90°遅れる。',
+      questions: [
+        {
+          id: 'q1', prompt: '回路の増幅率の大きさ(dB)', unit: 'dB', expected: db(10 / Math.hypot(1, 1.1)), tolerance: 0.02, estimate: 1e-4,
+          solution: '$\\frac{10}{|1 + 11/A|}$ で、$A = -j10$ とすると $|1 + j1.1| = 1.487$。$10/1.487 = 6.73$ 倍、16.6 dB。',
+          pitfalls: [
+            { value: 20, feedback: '抵抗の比だけで計算している。開ループ利得が足りないと、負帰還の効果が弱まる。', misconception: 'virtual-short-always' },
+            { value: db(10 / 2.1), feedback: '位相のずれを無視している。90°ずれた量は、二乗和の平方根で足す。' },
+          ],
+          simulate: { circuit: fast, quantity: { kind: 'portGain', port: 'OUT' } },
+        },
+      ],
+      hints: [
+        '2つの入力の差は、出力 ÷ 開ループ利得である。',
+        '反転増幅回路の増幅率は $-\\frac{R_2/R_1}{1 + (1+R_2/R_1)/A}$。',
+        '$(1+10)/A$ の大きさは1.1。',
+        'Aの位相が90°遅れているので、$\\sqrt{1^2 + 1.1^2}$ で割る。',
+        '6.73倍、16.6 dB。',
+      ],
+    },
+    {
+      type: 'design',
+      id: 's5',
+      title: '100倍の増幅を、50 kHzまで保つ',
+      lessonStep: 11,
+      required: true,
+      skills: ['design', 'analog'],
+      circuit: sensorAmp(1000, [99000]),
+      body: '振幅10 mVのセンサーの信号を100倍にしたい。今の回路は1 kHzでは40 dBだが、50 kHzでは約26 dBまで下がる。オペアンプと抵抗を追加して、条件を満たそう。',
+      requirements: ['1 kHzで39.5～40.5 dB', '50 kHzで37 dB以上', 'オペアンプは3個まで', 'オペアンプの特性は変えない'],
+      allowedKinds: ['opamp', 'resistor', 'junction'],
+      partDefaults: [
+        { kind: 'opamp', params: { gain: 1e5, bandwidth: 1e6, slewRate: 5e5, highLimit: 12, lowLimit: -12, offsetVoltage: 0 }, locked: true },
+        { kind: 'resistor', params: { resistance: 1000 }, locked: false },
+      ],
+      conditions: [
+        {
+          label: '1 kHz', overrides: [{ component: 'VS', param: 'frequency', value: 1000 }],
+          checks: [
+            { type: 'quantity', label: '増幅率', quantity: { kind: 'portGain', port: 'OUT' }, unit: 'dB', min: 39.5, max: 40.5 },
+            { type: 'partCount', label: 'オペアンプの数', kind: 'opamp', max: 3 },
+            { type: 'allParams', label: '利得帯域幅積', kind: 'opamp', param: 'bandwidth', allowed: [1e6] },
+          ],
+        },
+        {
+          label: '50 kHz', overrides: [{ component: 'VS', param: 'frequency', value: 50000 }],
+          checks: [{ type: 'quantity', label: '増幅率', quantity: { kind: 'portGain', port: 'OUT' }, unit: 'dB', min: 37 }],
+        },
+      ],
+      metrics: [{ label: '現在の周波数での増幅率', quantity: { kind: 'portGain', port: 'OUT' }, unit: 'dB' }],
+      modelDesign: '非反転増幅回路を2段つなぎ、各段をRF = 9 kΩ、RG = 1 kΩの10倍にする。1段の帯域は1 MHz/10 = 100 kHzになり、50 kHzでの低下は1段あたり約1 dBで済む。',
+      alternatives: '10 kΩと8.2 kΩのように、段ごとに違う増幅率でもよい。3段にすると帯域はさらに広がるが、部品、消費電流、雑音の発生源が増える。',
+      solutions: [sensorAmp(1000, [9000, 9000]), sensorAmp(1000, [10000, 8200])],
+      hints: [
+        '1段で受け持つ増幅率が大きいほど、帯域は狭くなる。',
+        '帯域はおよそ、利得帯域幅積 ÷ (1 + RF/RG)。',
+        '1段を10倍にすると、帯域は100 kHzになる。',
+        '10倍の回路を2つ直列につなぐと、100倍(40 dB)になる。',
+        'U1の出力をU2の+入力へつなぎ、どちらもRF = 9 kΩ、RG = 1 kΩにする。OUTはU2の出力につなぐ。',
+      ],
+    },
+    {
+      type: 'choice',
+      id: 's6',
+      title: '入力の差が0とみなせるのはいつか',
+      lessonStep: 12,
+      required: true,
+      skills: ['analog'],
+      circuit: invertingAmp(2, 1000, 10000, false),
+      body: '入力の振幅を2 Vにした。計算上の出力は20 Vだが、出せるのは12 Vまでである。時間を進めて、「波形」でU1の「入力の差」を見よう(「定常状態」は選ばない)。',
+      question: {
+        prompt: '出力が12 Vで頭打ちになっている間、-入力の電位はどうなるか。',
+        options: [
+          { text: '0 Vのままである', correct: false, feedback: '出力が動けないため、-入力を0 Vへ引き戻せない。', misconception: 'virtual-short-always' },
+          { text: '0 Vから離れる', correct: true, feedback: '正しい。このとき-入力の電位は、入力と出力をR1とR2で分けた値になる。' },
+          { text: '12 Vになる', correct: false, feedback: '12 Vになっているのは出力である。' },
+        ],
+      },
+      explanation: '入力が-2 Vの瞬間には、-入力は $(-2 \\times 10 + 12)/11 = -0.73$ Vになる。「2つの入力の電位が等しい」は、負帰還がかかり、出力が範囲の中にあり、開ループ利得が十分に大きいときだけ成り立つ。',
+    },
+    {
+      type: 'explain',
+      id: 's7',
+      title: '自分の言葉で説明する',
+      lessonStep: 14,
+      required: false,
+      skills: ['analog'],
+      body: '',
+      prompts: ['オペアンプの増幅率が品物ごとに違っても、回路の増幅率がほとんど変わらないのはなぜか。', '増幅率を大きくすると、帯域が狭くなるのはなぜか。'],
+      keywords: ['負帰還', '開ループ利得', '抵抗の比', '帯域', '入力の差'],
+      rubric: [
+        '出力の一部を-入力へ戻し、差を小さくしていることを述べた。',
+        '開ループ利得が必要な増幅率より十分に大きいことを、条件として述べた。',
+        '周波数が上がると開ループ利得が下がり、余裕がなくなることを述べた。',
+      ],
+      modelAnswer:
+        '負帰還をかけると、オペアンプは2つの入力の差がほぼ0になるように出力を調整する。開ループ利得が十分に大きければ、差は無視できるほど小さく、増幅率は抵抗の比だけで決まる。開ループ利得は周波数に反比例して下がるので、大きな増幅率を求めるほど、低い周波数で余裕がなくなる。このため、増幅率と帯域の積はほぼ一定になる。',
+    },
+  ],
+  explanation: {
+    summary: '負帰還は、大きいがばらつく増幅率を、小さいが正確な増幅率に変える。余裕となる開ループ利得は、周波数とともに減る。',
+    levels: {
+      intuitive: '目標の線を見ながらハンドルを細かく直せば、車の癖が多少違っても、まっすぐ走れる。速く曲がりくねった道では、修正が間に合わなくなる。\nオペアンプは目で見て判断するのではなく、入力の差に比例して出力を動かしている。',
+      highSchool: '-入力が0 Vに保たれるとすると、R1の電流はすべてR2へ流れる。$v_{in}/R_1 = -v_{out}/R_2$ から、増幅率は $-R_2/R_1$ になる。',
+      undergraduate: '開ループ利得 $A$、帰還率 $\\beta = R_1/(R_1+R_2)$ とすると、非反転増幅率は $\\frac{A}{1+A\\beta}$。$A\\beta \\gg 1$ なら $1/\\beta$ になる。$A \\approx \\mathrm{GBW}/(jf)$ なので、帯域は $\\beta \\cdot \\mathrm{GBW}$。',
+      advanced: '実際のオペアンプには2つ目以降の極があり、$A\\beta$ の位相の遅れが180°に近づくと、負帰還が正帰還に変わって発振する。大きな振幅では、スルーレート $2\\pi f\\hat V \\le SR$ が先に帯域を制限する。この教材の非理想モデルは、1つの極とスルーレートだけを含む。',
+      practice: '抵抗の値は、小さすぎると出力電流が増え、大きすぎると入力電流、寄生容量、雑音の影響が増えるため、1 k～100 kΩ程度がよく使われる。電源端子のすぐ近くには、ノイズを抑えるコンデンサを入れる。',
+    },
+    example: [
+      '問い: 利得帯域幅積3 MHzのオペアンプで、非反転増幅率20倍の回路を作る。帯域はいくらか。',
+      '1. 帰還率は $1/20$。',
+      '2. 帯域は $3\\,\\mathrm{MHz}/20 = 150$ kHz。',
+      '3. 出力の振幅が5 V、スルーレートが1 V/μsなら、正弦波を保てるのは $10^6/(2\\pi \\times 5) = 31.8$ kHzまで。',
+      '4. この条件では、スルーレートが先に限界になる。',
+    ],
+    formulas: ['opamp-gain', 'divider', 'impedance'],
+  },
+  commonMistakes: [
+    '反転増幅回路の帯域を、1 + R2/R1ではなくR2/R1で計算する。',
+    '出力が飽和しているときも、2つの入力の電位が等しいとみなす。',
+    '+入力と-入力を逆につなぐ。正帰還になり、出力は上限か下限に張り付く。',
+  ],
+  advanced: '自由実験室の「ヒステリシスのあるコンパレータ」で、R1とR2を変え、出力が切り替わる入力の電圧を予測しよう。入力に小さな雑音が乗っているとき、この性質はどう役立つだろうか。',
+  relatedUnits: ['W04', 'W07', 'W10', 'W14'],
+  reviewQuestions: [
+    {
+      id: 'r1', prompt: '非反転増幅回路で、RF = 47 kΩ、RG = 1 kΩとする。増幅率は何倍か。', unit: '', expected: 48, tolerance: 0.01,
+      solution: '$1 + 47/1 = 48$ 倍。',
+      pitfalls: [{ value: 47, feedback: '非反転増幅回路では、1を足す。' }],
+    },
+    {
+      id: 'r2', prompt: '利得帯域幅積2 MHzのオペアンプで、非反転増幅率を50倍にした。帯域はいくらか。', unit: 'Hz', expected: 40000, tolerance: 0.02,
+      solution: '$2\\,\\mathrm{MHz}/50 = 40$ kHz。',
+      pitfalls: [{ value: 1e8, feedback: '掛け算をしている。増幅率を大きくすると帯域は狭くなる。' }],
+    },
+  ],
+};

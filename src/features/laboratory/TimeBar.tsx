@@ -88,6 +88,8 @@ export function TimeBar({ duration, alternating, ready }: { duration: number; al
   // 直流の定常状態は時間によらず一定なので、時刻を操作する意味がない。
   const frozen = steady && !alternating;
 
+  const fromSteady = useLab((s) => s.doc.transient?.fromSteady === true);
+
   return (
     <div className="time-bar" role="group" aria-label="時間の操作">
       <Transport duration={duration} disabled={!ready || frozen} />
@@ -98,6 +100,15 @@ export function TimeBar({ duration, alternating, ready }: { duration: number; al
         <input type="checkbox" checked={steady} onChange={(e) => set({ steady: e.target.checked, playing: false })} />
         定常状態
       </label>
+      {!steady && (
+        <label className="check" title="時刻0の状態を、コンデンサとコイルの初期値ではなく、交流を加える前の直流の動作点とします。">
+          <input
+            type="checkbox" checked={fromSteady}
+            onChange={(e) => useLab.getState().change((d) => ({ ...d, transient: { duration, ...(e.target.checked ? { fromSteady: true } : {}) } }))}
+          />
+          動作点から始める
+        </label>
+      )}
     </div>
   );
 }
@@ -115,7 +126,7 @@ function DurationField({ duration }: { duration: number }) {
     if (!parsed.ok) return setError(parsed.error);
     if (parsed.value < MIN_DURATION || parsed.value > MAX_DURATION) return setError('1 ns～100 ksの範囲で指定してください。');
     setError(null);
-    useLab.getState().change((d) => ({ ...d, transient: { duration: parsed.value } }));
+    useLab.getState().change((d) => ({ ...d, transient: { ...d.transient, duration: parsed.value } }));
   };
   return (
     <label className="field inline">

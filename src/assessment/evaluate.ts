@@ -1,4 +1,5 @@
 import type { Check, Quantity, Question, StepOf } from '../content/schema';
+import { paramUnit } from '../engine/circuit/library';
 import { compileCircuit } from '../engine/circuit/netlist';
 import { acPowerOf, finalCircuit, phaseOf, simulateAc, simulateSteady, type AcResult } from '../engine/ac/simulateAc';
 import { hasAcSource, isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
@@ -61,6 +62,28 @@ const waveform = (run: TransientResult, read: (s: TransientSample) => number | n
     return y === null || y === undefined ? [] : [{ x: s.t, y }];
   });
 
+/** くり返しの周期。上向きに中央の値を横切る時刻が2回に満たなければ、求めない。 */
+export function periodOf(wave: Array<{ x: number; y: number }>): number | null {
+  if (wave.length < 3) return null;
+  const top = wave.reduce((m, p) => Math.max(m, p.y), -Infinity);
+  const bottom = wave.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const middle = (top + bottom) / 2;
+  // 計算の誤差だけで揺れている一定の値を、振動とみなさない。
+  if (top - bottom <= 1e-6 * Math.max(Math.abs(top), Math.abs(bottom))) return null;
+  const times: number[] = [];
+  // 小さな揺れを数えないよう、いったん中央より下の4分の1まで下がった後の横切りだけを使う。
+  let armed = false;
+  for (let k = 1; k < wave.length; k++) {
+    const [a, b] = [wave[k - 1]!, wave[k]!];
+    if (a.y < middle - (top - bottom) / 4) armed = true;
+    if (armed && a.y < middle && b.y >= middle) {
+      times.push(a.x + ((middle - a.y) / (b.y - a.y)) * (b.x - a.x));
+      armed = false;
+    }
+  }
+  return times.length < 2 ? null : (times[times.length - 1]! - times[0]!) / (times.length - 1);
+}
+
 const highest = (values: number[]): number | null => (values.length === 0 ? null : values.reduce((a, b) => Math.max(a, b)));
 
 /** 解析結果から指定した量を取り出す。求められない場合はnull。 */
@@ -80,12 +103,20 @@ export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: 
     }
     case 'portVoltageAt':
     case 'portReaches':
+    case 'portHighest':
+    case 'portLowest':
+    case 'portPeriod':
     case 'portPeak': {
       const run = transientOf(doc);
       const node = namedNode(doc, run.terminalNode, q.port);
       if (node === null || run.status !== 'ok') return null;
       if (q.kind === 'portVoltageAt') return q.time > run.duration ? null : (sampleAt(run, q.time)?.nodeVoltages[node] ?? null);
       const wave = waveform(run, (s) => s.nodeVoltages[node]);
+      if (q.kind === 'portHighest' || q.kind === 'portLowest') {
+        const late = wave.flatMap((p) => (p.x >= q.from ? [p.y] : []));
+        return late.length === 0 ? null : late.reduce((a, b) => (q.kind === 'portHighest' ? Math.max(a, b) : Math.min(a, b)));
+      }
+      if (q.kind === 'portPeriod') return periodOf(wave.filter((p) => p.x >= run.duration / 2));
       return q.kind === 'portReaches' ? crossingTime(wave, q.level) : highest(wave.map((p) => p.y));
     }
     case 'elementCurrentAt':
@@ -184,7 +215,7 @@ function runCheck(check: Check, doc: CircuitDocument, sim: SimulationResult): Ch
       label: check.label,
       passed: wrong.length === 0,
       actual: wrong.length === 0 ? 'すべて条件どおり' : `条件外が${wrong.length}個`,
-      required: check.allowed.map((v) => formatSI(v, check.param === 'capacitance' ? 'F' : check.param === 'inductance' ? 'H' : 'Ω')).join('、'),
+      required: check.allowed.map((v) => formatSI(v, paramUnit(check.kind, check.param) ?? '')).join('、'),
     };
   }
 
