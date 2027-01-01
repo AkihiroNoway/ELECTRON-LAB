@@ -8,6 +8,9 @@ export type ComponentKind =
   | 'vsource'
   | 'isource'
   | 'switch'
+  | 'led'
+  | 'capacitor'
+  | 'inductor'
   | 'ground'
   | 'ammeter'
   | 'voltmeter'
@@ -17,6 +20,13 @@ export type ComponentKind =
 
 export type Rotation = 0 | 90 | 180 | 270;
 export type ParamValue = number | boolean | string;
+
+/**
+ * 部品の故障。表示値(params)はそのままで、解析には実際の状態を使う。
+ * - open: 断線。電流が流れない。
+ * - value: 部品定数が表示値からずれている。
+ */
+export type Fault = { type: 'open' } | { type: 'value'; param: string; value: number };
 
 export interface CircuitComponent {
   id: string;
@@ -32,6 +42,10 @@ export interface CircuitComponent {
   fixed?: boolean | undefined;
   /** 課題で変更を禁止したパラメータ名。 */
   lockedParams?: string[] | undefined;
+  /** 部品定数を画面と記録に出さない(未知の値を推定する課題)。 */
+  hidden?: boolean | undefined;
+  /** 故障診断の課題で与える故障。 */
+  fault?: Fault | undefined;
 }
 
 export interface TerminalRef {
@@ -51,6 +65,8 @@ export interface CircuitDocument {
   name: string;
   components: CircuitComponent[];
   wires: Wire[];
+  /** 時間変化を計算する条件。コンデンサかコイルを含む回路で使う。 */
+  transient?: { duration: number } | undefined;
 }
 
 export type DiagnosticCode =
@@ -70,7 +86,15 @@ export type DiagnosticCode =
   | 'ILL_CONDITIONED'
   | 'METER_UNDEFINED'
   | 'OHMMETER_POWERED'
-  | 'DUPLICATE_PORT';
+  | 'DUPLICATE_PORT'
+  | 'LED_NO_SOLUTION'
+  | 'LED_NOT_UNIQUE'
+  | 'LED_TOO_MANY'
+  | 'LED_OVER_CURRENT'
+  | 'CAPACITOR_JUMP'
+  | 'INDUCTOR_JUMP'
+  | 'TOO_MANY_STEPS'
+  | 'SWITCH_NOT_OPERATED';
 
 export interface Diagnostic {
   code: DiagnosticCode;
@@ -117,5 +141,17 @@ export interface SimulationResult {
   ohmReadings: Record<string, OhmReading>;
   quality: SolutionQuality | null;
 }
+
+/**
+ * 値を伏せた部品か故障した部品を含む回路では、測定器の指示だけを見せる。
+ * 内部の電位や電流を表示すると、測定せずに答えが分かってしまうため。
+ */
+export const isBlind = (doc: CircuitDocument): boolean => doc.components.some((c) => c.hidden || c.fault);
+
+/** コンデンサかコイルを含み、値が時間とともに変わる回路か。 */
+export const isDynamic = (doc: CircuitDocument): boolean =>
+  doc.components.some((c) => c.enabled && (c.kind === 'capacitor' || c.kind === 'inductor'));
+
+export const METER_KINDS: readonly ComponentKind[] = ['ammeter', 'voltmeter', 'ohmmeter'];
 
 export const terminalKey = (component: string, terminal: string): string => `${component}:${terminal}`;

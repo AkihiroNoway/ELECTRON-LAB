@@ -1,8 +1,9 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { useSettings } from '../../app/settings';
-import type { SimulationResult } from '../../engine/circuit/types';
+import { isDynamic, type SimulationResult } from '../../engine/circuit/types';
 import { simulateDc } from '../../engine/dc/simulate';
+import { circuitAt, DEFAULT_DURATION, simulateTransient, snapshot, type TransientResult } from '../../engine/transient/simulateTransient';
 import { db } from '../../storage/db';
 import { BottomPanel } from './BottomPanel';
 import { Canvas } from './Canvas';
@@ -10,12 +11,32 @@ import { Inspector } from './Inspector';
 import { Palette, ViewOptions } from './Palette';
 import { GRID } from './geometry';
 import { useLab } from './store';
+import { TimeBar } from './TimeBar';
+import { useTime } from './timeStore';
 
-/** 編集中の回路の解析結果。停止中はnull。 */
-export function useSimulation(): SimulationResult | null {
+interface LabResult {
+  /** 表示している時刻の状態。計算を停止しているときはnull。 */
+  sim: SimulationResult | null;
+  /** 時間変化の計算結果。コンデンサもコイルもない回路ではnull。 */
+  run: TransientResult | null;
+  /** 記録に付ける時刻。直流の値を表示しているときはnull。 */
+  time: number | null;
+}
+
+/** 編集中の回路の解析結果。時刻が変わっても、時間変化の計算はやり直さない。 */
+function useSimulation(): LabResult {
   const doc = useLab((s) => s.doc);
   const running = useLab((s) => s.running);
-  return useMemo(() => (running ? simulateDc(doc) : null), [doc, running]);
+  const t = useTime((s) => s.t);
+  const steady = useTime((s) => s.steady);
+  const dynamic = isDynamic(doc);
+  const run = useMemo(() => (running && dynamic ? simulateTransient(doc) : null), [doc, running, dynamic]);
+  const dc = useMemo(() => (running && (!dynamic || steady) ? simulateDc(doc) : null), [doc, running, dynamic, steady]);
+  return useMemo(() => {
+    if (dc || !run) return { sim: dc, run, time: null };
+    const time = Math.min(t, run.duration);
+    return { sim: snapshot(run, doc, time), run, time };
+  }, [dc, run, doc, t]);
 }
 
 const isTyping = (target: EventTarget | null): boolean =>
@@ -54,17 +75,29 @@ function useShortcuts() {
 }
 
 interface LabShellProps {
-  sim: SimulationResult | null;
   /** 記録の保存先となる、ミッションIDまたは'lab'。 */
   context: string;
   stepId: string | null;
+  /** 予測を記録する前に、時間変化の答えを見せない。 */
+  conceal?: boolean;
   toolbar?: ReactNode;
   left?: ReactNode;
   right: ReactNode;
 }
 
-export function LabShell({ sim, context, stepId, toolbar, left, right }: LabShellProps) {
+export function LabShell({ context, stepId, conceal = false, toolbar, left, right }: LabShellProps) {
   const s = useSettings();
+  const { sim, run, time } = useSimulation();
+  const doc = useLab((l) => l.doc);
+  const loadCount = useLab((l) => l.loadCount);
+  const dynamic = isDynamic(doc);
+  useEffect(() => useTime.getState().reset(), [loadCount]);
+  // スイッチの表示は、表示している時刻の状態に合わせる。
+  const operated = run === null || time === null ? 0 : run.events.filter((at) => at <= time).length;
+  const shownDoc = useMemo(
+    () => (operated === 0 || !run ? doc : circuitAt(doc, run.events[operated - 1]!)),
+    [doc, run, operated],
+  );
   useShortcuts();
   const rows = useLiveQuery(() => db.measurements.where('context').equals(context).sortBy('at'), [context]) ?? [];
   const canUndo = useLab((l) => l.past.length > 0);
@@ -123,12 +156,13 @@ export function LabShell({ sim, context, stepId, toolbar, left, right }: LabShel
               </span>
             )}
           </div>
-          <Canvas sim={sim} />
+          {dynamic && !conceal && <TimeBar duration={doc.transient?.duration ?? DEFAULT_DURATION} ready={run?.status === 'ok'} />}
+          <Canvas sim={sim} run={run} shownDoc={shownDoc} />
           {s.bottomOpen && (
             <>
               <Splitter label="下欄の高さ" axis="y" value={s.bottomHeight} min={120} max={480} direction={-1} onChange={(bottomHeight) => s.update({ bottomHeight })} />
               <div className="panel bottom" style={{ height: s.bottomHeight }}>
-                <BottomPanel sim={sim} rows={rows} context={context} stepId={stepId} />
+                <BottomPanel conceal={conceal} sim={sim} run={run} time={time} rows={rows} context={context} stepId={stepId} />
               </div>
             </>
           )}

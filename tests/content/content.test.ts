@@ -105,20 +105,25 @@ describe('例題と設計課題の正しさ', () => {
     }
   });
 
-  it('予測問題の理論値は、独立に解いたシミュレーション値と一致する', () => {
+  it('予測問題と計算問題の理論値は、独立に解いたシミュレーション値と一致する', () => {
     let checked = 0;
     for (const m of MISSIONS) {
       for (const s of m.steps) {
-        if (s.type !== 'predict') continue;
+        if (s.type !== 'predict' && s.type !== 'numeric') continue;
         for (const q of s.questions) {
+          // 予測問題は、結果と比べる手順で使うため、必ずシミュレーション値を持つ。
+          if (s.type === 'predict') expect(q.simulate, `${m.id} ${q.id}`).toBeDefined();
+          if (!q.simulate) continue;
           const value = simulateQuestion(q);
           expect(value, `${m.id} ${q.id}`).not.toBeNull();
-          expect(Math.abs(value! - q.expected) / q.expected).toBeLessThan(1e-9);
+          // 時間変化の値には、時間刻みによる誤差がある。上限は計算法の誤差の目安(2e-4)とする。
+          const limit = /At$|Reaches$|Peak$/.test(q.simulate.quantity.kind) ? 2e-4 : 1e-9;
+          expect(Math.abs((value! - q.expected) / q.expected), `${m.id} ${s.id} ${q.id}`).toBeLessThan(limit);
           checked++;
         }
       }
     }
-    expect(checked).toBe(8);
+    expect(checked).toBeGreaterThanOrEqual(25);
   });
 
   it('正答は正解、典型的な誤答は不正解と判定する', () => {

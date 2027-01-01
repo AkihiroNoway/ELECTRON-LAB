@@ -1,4 +1,5 @@
 import { db as defaultDb, type LabDatabase } from './db';
+import { addSwitchSchedules } from './migrate';
 import { BACKUP_FORMAT, BACKUP_VERSION, backupSchema, type Backup } from './types';
 
 export async function exportBackup(db: LabDatabase = defaultDb): Promise<Backup> {
@@ -23,7 +24,12 @@ export async function exportBackup(db: LabDatabase = defaultDb): Promise<Backup>
  * 旧バージョンの保存データを、1つ新しいバージョンの形へ変換する関数の表。
  * データ形式を変更したときは、BACKUP_VERSIONを上げて { 旧番号: 変換関数 } を追加する。
  */
-const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {};
+const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
+  // 版2は項目の追加だけなので、版1の内容はそのまま使える。
+  1: (raw) => ({ ...raw, version: 2 }),
+  // 版3でスイッチに増えた項目を、「切り替えない」として補う。
+  2: (raw) => ({ ...addSwitchSchedules(raw), version: 3 }),
+};
 
 export type ParseBackupResult = { ok: true; backup: Backup } | { ok: false; error: string };
 

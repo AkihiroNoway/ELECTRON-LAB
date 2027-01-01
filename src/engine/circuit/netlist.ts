@@ -1,19 +1,29 @@
 import { COMPONENT_LIBRARY, numParam, validateParam } from './library';
 import { UnionFind } from './unionFind';
-import { terminalKey, type CircuitDocument, type Diagnostic } from './types';
+import { terminalKey, type CircuitComponent, type CircuitDocument, type Diagnostic } from './types';
 
 /**
  * 解析用の素子。n1が第1端子、n2が第2端子。
  * - G: コンダクタンスとしてスタンプする抵抗
  * - V: 電流未知数を持つ枝。v1 - v2 = emf + rs * i
  * - I: 独立電流源。第1端子へ流れ込む電流がcurrent
+ * - D: 定電圧降下モデルのLED。導通時は v1 - v2 = vf + rd * i (i >= 0)、非導通時は i = 0 (v1 - v2 <= vf)
+ * - C: コンデンサ。電流は C dv/dt。voltageは時刻0の電圧
+ * - L: コイル。電圧は L di/dt + rs * i。currentは時刻0の電流
  * - OPEN: 電流が流れない枝(開いたスイッチ、理想電圧計など)
  */
 export type NetElement =
   | { id: string; type: 'G'; n1: number; n2: number; resistance: number }
   | { id: string; type: 'V'; n1: number; n2: number; emf: number; rs: number }
   | { id: string; type: 'I'; n1: number; n2: number; current: number }
+  | { id: string; type: 'D'; n1: number; n2: number; vf: number; rd: number }
+  | { id: string; type: 'C'; n1: number; n2: number; capacitance: number; voltage: number }
+  | { id: string; type: 'L'; n1: number; n2: number; inductance: number; rs: number; current: number }
   | { id: string; type: 'OPEN'; n1: number; n2: number };
+
+/** ある瞬間の、エネルギーを蓄える部品を置き換えた後の素子。 */
+export type StaticElement = Exclude<NetElement, { type: 'C' | 'L' }>;
+export type StaticNetlist = Omit<Netlist, 'elements'> & { elements: StaticElement[] };
 
 export interface Netlist {
   nodeCount: number;
@@ -39,6 +49,10 @@ function resistive(id: string, n1: number, n2: number, resistance: number): NetE
     ? { id, type: 'V', n1, n2, emf: 0, rs: resistance }
     : { id, type: 'G', n1, n2, resistance };
 }
+
+/** 故障による値のずれを反映した、実際の部品。 */
+const actualComponent = (c: CircuitComponent): CircuitComponent =>
+  c.fault?.type === 'value' ? { ...c, params: { ...c.params, [c.fault.param]: c.fault.value } } : c;
 
 /** 回路図データを、表示位置に依存しない解析用ネットリストへ変換する。 */
 export function compileCircuit(doc: CircuitDocument): CompileResult {
@@ -100,7 +114,8 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
   const elements: NetElement[] = [];
   const portNames = new Map<string, string>();
 
-  for (const c of doc.components) {
+  for (const shown of doc.components) {
+    const c = actualComponent(shown);
     if (!c.enabled || c.kind === 'junction' || c.kind === 'ground') continue;
     const spec = COMPONENT_LIBRARY[c.kind];
 
@@ -159,6 +174,10 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
 
     const n1 = terminalNode[terminalKey(c.id, t1.id)]!;
     const n2 = terminalNode[terminalKey(c.id, t2.id)]!;
+    if (c.fault?.type === 'open') {
+      elements.push({ id: c.id, type: 'OPEN', n1, n2 });
+      continue;
+    }
     switch (c.kind) {
       case 'resistor':
         elements.push(resistive(c.id, n1, n2, numParam(c, 'resistance')));
@@ -181,6 +200,18 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
           c.params.closed ? { id: c.id, type: 'V', n1, n2, emf: 0, rs: 0 } : { id: c.id, type: 'OPEN', n1, n2 },
         );
         break;
+      case 'led':
+        elements.push({ id: c.id, type: 'D', n1, n2, vf: numParam(c, 'forwardVoltage'), rd: numParam(c, 'onResistance') });
+        break;
+      case 'capacitor':
+        elements.push({ id: c.id, type: 'C', n1, n2, capacitance: numParam(c, 'capacitance'), voltage: numParam(c, 'initialVoltage') });
+        break;
+      case 'inductor':
+        elements.push({
+          id: c.id, type: 'L', n1, n2,
+          inductance: numParam(c, 'inductance'), rs: numParam(c, 'windingResistance'), current: numParam(c, 'initialCurrent'),
+        });
+        break;
       case 'ammeter':
         elements.push({ id: c.id, type: 'V', n1, n2, emf: 0, rs: c.params.ideal ? 0 : numParam(c, 'internalResistance') });
         break;
@@ -197,3 +228,13 @@ export function compileCircuit(doc: CircuitDocument): CompileResult {
 
   return { netlist: { nodeCount: nodeOfRoot.size, ground, elements, terminalNode }, diagnostics };
 }
+
+/** 直流の定常状態。コンデンサは電流が流れない枝、コイルは巻線抵抗だけの枝になる。 */
+export const steadyState = (netlist: Netlist): StaticNetlist => ({
+  ...netlist,
+  elements: netlist.elements.map((e): StaticElement => {
+    if (e.type === 'C') return { id: e.id, type: 'OPEN', n1: e.n1, n2: e.n2 };
+    if (e.type === 'L') return { id: e.id, type: 'V', n1: e.n1, n2: e.n2, emf: 0, rs: e.rs };
+    return e;
+  }),
+});

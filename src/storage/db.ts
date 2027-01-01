@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type { MeasurementRow } from '../assessment/evaluate';
+import { addSwitchSchedules } from './migrate';
 import type { Attempt, MissionProgress, ReviewItem, SavedCircuit, SelfExplanation, StudySession } from './types';
 
 /** 学習データはすべて端末内のIndexedDBに保存し、外部へ送信しない。 */
@@ -22,6 +23,15 @@ export class LabDatabase extends Dexie {
       explanations: 'id, at, missionId',
       reviews: 'id, dueAt',
       sessions: 'id, at',
+    });
+    // 版2は値の種類が増えただけで、索引も既存の内容も変わらない(types.tsのBACKUP_VERSIONを参照)。
+    this.version(2);
+    this.version(3).upgrade(async (tx) => {
+      for (const name of ['progress', 'circuits']) {
+        await tx.table(name).toCollection().modify((value, ref) => {
+          ref.value = addSwitchSchedules(value);
+        });
+      }
     });
   }
 }

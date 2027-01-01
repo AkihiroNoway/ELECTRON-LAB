@@ -1,4 +1,4 @@
-import type { NetElement, Netlist } from '../circuit/netlist';
+import type { StaticElement, StaticNetlist } from '../circuit/netlist';
 import type { Diagnostic, ElementState, SolutionQuality } from '../circuit/types';
 import { solveLinear } from '../solver/linear';
 
@@ -7,10 +7,18 @@ export interface NetSolution {
   diagnostics: Diagnostic[];
   nodeVoltages: Array<number | null>;
   elements: Record<string, ElementState>;
+  /** 導通しているLED。 */
+  conducting?: ReadonlySet<string>;
   /** 電流の通り道でつながった節点のまとまり。 */
   islandOf: number[];
+  /** まとまりごとの基準に対する電位。接地されていない部分でも値を持つ。 */
+  localVoltages: number[];
   quality: SolutionQuality | null;
 }
+
+/** LEDの導通状態を決めた後の、線形な回路。 */
+export type NetElement = Exclude<StaticElement, { type: 'D' }>;
+export type LinearNetlist = Omit<StaticNetlist, 'elements'> & { elements: NetElement[] };
 
 type Branch = Extract<NetElement, { type: 'V' }>;
 
@@ -20,7 +28,7 @@ const REJECT_RELATIVE_ERROR = 1e-2;
 const REJECT_RESIDUAL = 1e-6;
 
 /** 修正節点解析(MNA)で直流動作点を求める。 */
-export function solveNetlist(netlist: Netlist): NetSolution {
+export function solveNetlist(netlist: LinearNetlist): NetSolution {
   const { nodeCount, elements, ground } = netlist;
   const islandOf = findIslands(nodeCount, elements);
   const diagnostics: Diagnostic[] = [];
@@ -33,6 +41,7 @@ export function solveNetlist(netlist: Netlist): NetSolution {
     nodeVoltages: nodeVoltages.map(() => null),
     elements: {},
     islandOf,
+    localVoltages: [],
     quality: null,
   });
 
@@ -148,7 +157,7 @@ export function solveNetlist(netlist: Netlist): NetSolution {
     });
   }
 
-  return { status: 'ok', diagnostics, nodeVoltages, elements: states, islandOf, quality };
+  return { status: 'ok', diagnostics, nodeVoltages, elements: states, islandOf, localVoltages: [...localVoltage], quality };
 }
 
 function findIslands(nodeCount: number, elements: NetElement[]): number[] {

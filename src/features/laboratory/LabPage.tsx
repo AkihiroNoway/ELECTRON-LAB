@@ -7,14 +7,13 @@ import { FORMULAS } from '../../content/formulas';
 import { PRESETS } from '../../content/presets';
 import { newId } from '../../engine/circuit/build';
 import { db } from '../../storage/db';
-import { LabShell, useSimulation } from './LabShell';
+import { LabShell } from './LabShell';
 import { emptyDocument, useLab } from './store';
 
 /** 名前を付けて保存する前の作業内容を、自動で残すためのID。 */
 export const WORKING_ID = '__working__';
 
 export function LabPage({ source, id }: { source: string | undefined; id: string | undefined }) {
-  const sim = useSimulation();
   const name = useLab((s) => s.doc.name);
   const [message, setMessage] = useState<string | null>(null);
   const saved = useLiveQuery(() => db.circuits.orderBy('updatedAt').reverse().filter((c) => c.id !== WORKING_ID).toArray(), []) ?? [];
@@ -105,7 +104,6 @@ export function LabPage({ source, id }: { source: string | undefined; id: string
 
   return (
     <LabShell
-      sim={sim}
       context="lab"
       stepId={null}
       left={left}

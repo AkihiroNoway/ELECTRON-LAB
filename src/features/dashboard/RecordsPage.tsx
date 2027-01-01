@@ -7,7 +7,7 @@ import type { Attempt } from '../../storage/types';
 import { dateStamp, downloadText } from '../../utils/download';
 
 const TYPE_LABEL: Record<Attempt['type'], string> = {
-  predict: '予測', design: '設計', numeric: '計算', choice: '選択', review: '復習', misconception: '誤概念',
+  predict: '予測', design: '設計', numeric: '計算', choice: '選択', diagnose: '故障診断', review: '復習', misconception: '誤概念',
 };
 const ERROR_LABEL: Record<string, string> = { prefix: '接頭語・桁', sign: '符号', concept: '考え方', calculation: '計算・その他' };
 const CONFIDENCE_LABEL = { low: '低い', middle: '半々', high: '高い' };

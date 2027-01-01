@@ -36,10 +36,18 @@ const seeds: Seed[] = [
     implemented: [
       { topic: 'オームの法則', missions: ['M001'] },
       { topic: '直列回路', missions: ['M002', 'M003'] },
-      { topic: '並列回路', missions: ['M002', 'M004'] },
+      { topic: '並列回路', missions: ['M002', 'M004', 'M006'] },
       { topic: '合成抵抗', missions: ['M002'] },
-      { topic: '分圧', missions: ['M003'] },
-      { topic: '負荷効果', missions: ['M004'] },
+      { topic: '分圧', missions: ['M003', 'M007'] },
+      { topic: '分流', missions: ['M006'] },
+      { topic: 'キルヒホッフの電流則', missions: ['M006', 'M008'] },
+      { topic: 'キルヒホッフの電圧則', missions: ['M006', 'M008'] },
+      { topic: '節点電位法', missions: ['M006'] },
+      { topic: 'テブナンの定理', missions: ['M011'] },
+      { topic: 'ノートンの定理', missions: ['M011'] },
+      { topic: '最大電力伝送', missions: ['M011'] },
+      { topic: '内部抵抗', missions: ['M007', 'M011'] },
+      { topic: '負荷効果', missions: ['M004', 'M007'] },
     ],
   },
   {
@@ -47,6 +55,24 @@ const seeds: Seed[] = [
     goal: 'エネルギーの蓄積による時間変化を、時定数と微分方程式で予測できるようにする。',
     topics: '静電容量、電荷の蓄積、誘電体、インダクタンス、自己誘導、電気エネルギー、磁気エネルギー、RC回路、RL回路、RLC回路、時定数、初期条件、過渡応答、定常状態、減衰振動、臨界制動、過制動',
     experiments: 'コンデンサの充電と放電、抵抗値と充電時間の関係、コイル電流の時間変化、スイッチ開閉による過渡応答、指定された遅延時間の回路設計、RLC回路の振動を抑制する、エネルギーが蓄積・移動・散逸する様子を観察する',
+    implemented: [
+      { topic: '静電容量', missions: ['M009'] },
+      { topic: '電荷の蓄積', missions: ['M009'] },
+      { topic: '電気エネルギー', missions: ['M009'] },
+      { topic: 'RC回路', missions: ['M009', 'M010'] },
+      { topic: '時定数', missions: ['M009', 'M010', 'M012'] },
+      { topic: '初期条件', missions: ['M010', 'M012'] },
+      { topic: '過渡応答', missions: ['M009', 'M010', 'M012'] },
+      { topic: '定常状態', missions: ['M009', 'M012'] },
+      { topic: 'インダクタンス', missions: ['M012'] },
+      { topic: '自己誘導', missions: ['M012'] },
+      { topic: '磁気エネルギー', missions: ['M012'] },
+      { topic: 'RL回路', missions: ['M012'] },
+      { topic: 'RLC回路', missions: ['M012'] },
+      { topic: '減衰振動', missions: ['M012'] },
+      { topic: '臨界制動', missions: ['M012'] },
+      { topic: '過制動', missions: ['M012'] },
+    ],
   },
   {
     id: 'W04', title: '交流回路', phase: 4, prerequisites: ['W00', 'W03'],
@@ -65,6 +91,7 @@ const seeds: Seed[] = [
     goal: 'バンド構造とキャリアの動きから、半導体素子の特性を説明できるようにする。',
     topics: 'エネルギーバンド、価電子帯、伝導帯、禁制帯、フェルミ準位、真性半導体、不純物半導体、n型半導体、p型半導体、電子と正孔、ドリフト、拡散、PN接合、空乏層、順方向バイアス、逆方向バイアス、ダイオード、LED、フォトダイオード、太陽電池、バイポーラトランジスタ、MOSFET',
     experiments: 'ドーピング条件を変更する、PN接合の電位分布を観察する、ダイオードの電流電圧特性を測定する、温度による特性変化を観察する、LEDの電流制限抵抗を設計する、トランジスタをスイッチとして使用する、MOSFETの動作領域を調べる',
+    implemented: [{ topic: 'LED', missions: ['M005'] }],
   },
   {
     id: 'W07', title: 'アナログ電子回路', phase: 6, prerequisites: ['W04', 'W06'],
@@ -155,10 +182,4 @@ export const WORLDS: World[] = seeds.map((s) => ({
 
 /** 仕様で定義済みだが、まだ操作できないミッション。 */
 export const PLANNED_MISSIONS: ReadonlyArray<{ id: string; title: string; world: string; phase: number }> = [
-  { id: 'M005', title: 'LEDを適切な電流で点灯させよ', world: 'W06', phase: 2 },
-  { id: 'M006', title: 'キルヒホッフの法則を検証せよ', world: 'W02', phase: 2 },
-  { id: 'M007', title: '未知の抵抗値を特定せよ', world: 'W02', phase: 2 },
-  { id: 'M008', title: '故障した回路を診断せよ', world: 'W02', phase: 2 },
-  { id: 'M009', title: 'コンデンサの充電時間を予測せよ', world: 'W03', phase: 3 },
-  { id: 'M010', title: '指定時間で閾値に到達せよ', world: 'W03', phase: 3 },
 ];

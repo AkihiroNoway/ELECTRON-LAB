@@ -1,8 +1,9 @@
 import type { Check, Quantity, Question, StepOf } from '../content/schema';
 import { compileCircuit } from '../engine/circuit/netlist';
-import { terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
+import { isBlind, isDynamic, METER_KINDS, terminalKey, type CircuitDocument, type SimulationResult } from '../engine/circuit/types';
 import { equivalentResistance } from '../engine/dc/equivalent';
 import { simulateDc } from '../engine/dc/simulate';
+import { crossingTime, sampleAt, simulateTransient, type TransientResult, type TransientSample } from '../engine/transient/simulateTransient';
 import { formatSI, type Unit } from '../engine/units/si';
 
 export interface Override {
@@ -34,6 +35,23 @@ function namedNode(doc: CircuitDocument, terminalNode: Record<string, number>, n
   return terminalNode[terminalKey(target.id, target.kind === 'ground' ? 'g' : 't')] ?? null;
 }
 
+const transientCache = new WeakMap<CircuitDocument, TransientResult>();
+
+/** 同じ回路の時間変化を、判定する量ごとに計算し直さないようにする。 */
+export function transientOf(doc: CircuitDocument): TransientResult {
+  let run = transientCache.get(doc);
+  if (!run) transientCache.set(doc, (run = simulateTransient(doc)));
+  return run;
+}
+
+const waveform = (run: TransientResult, read: (s: TransientSample) => number | null | undefined) =>
+  run.samples.flatMap((s) => {
+    const y = read(s);
+    return y === null || y === undefined ? [] : [{ x: s.t, y }];
+  });
+
+const highest = (values: number[]): number | null => (values.length === 0 ? null : values.reduce((a, b) => Math.max(a, b)));
+
 /** 解析結果から指定した量を取り出す。求められない場合はnull。 */
 export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: Quantity): number | null {
   switch (q.kind) {
@@ -48,6 +66,25 @@ export function measureQuantity(doc: CircuitDocument, sim: SimulationResult, q: 
     case 'portVoltage': {
       const node = namedNode(doc, sim.terminalNode, q.port);
       return node === null ? null : (sim.nodeVoltages[node] ?? null);
+    }
+    case 'portVoltageAt':
+    case 'portReaches':
+    case 'portPeak': {
+      const run = transientOf(doc);
+      const node = namedNode(doc, run.terminalNode, q.port);
+      if (node === null || run.status !== 'ok') return null;
+      if (q.kind === 'portVoltageAt') return q.time > run.duration ? null : (sampleAt(run, q.time)?.nodeVoltages[node] ?? null);
+      const wave = waveform(run, (s) => s.nodeVoltages[node]);
+      return q.kind === 'portReaches' ? crossingTime(wave, q.level) : highest(wave.map((p) => p.y));
+    }
+    case 'elementCurrentAt':
+    case 'currentReaches':
+    case 'currentPeak': {
+      const run = transientOf(doc);
+      if (run.status !== 'ok') return null;
+      if (q.kind === 'elementCurrentAt') return q.time > run.duration ? null : (sampleAt(run, q.time)?.elements[q.component]?.i ?? null);
+      const wave = waveform(run, (s) => s.elements[q.component]?.i);
+      return q.kind === 'currentReaches' ? crossingTime(wave, q.level) : highest(wave.map((p) => Math.abs(p.y)));
     }
     case 'sourceCurrent':
       return negate(sim.elements[q.component]?.i);
@@ -97,12 +134,13 @@ function runCheck(check: Check, doc: CircuitDocument, sim: SimulationResult): Ch
     const values = doc.components
       .filter((c) => c.kind === check.kind && c.enabled)
       .map((c) => c.params[check.param] as number);
-    const wrong = values.filter((v) => !check.allowed.includes(v));
+    // 「0.47 μ」の換算で生じる丸め誤差を、別の値とみなさない。
+    const wrong = values.filter((v) => !check.allowed.some((a) => Math.abs(v - a) <= 1e-9 * a));
     return {
       label: check.label,
       passed: wrong.length === 0,
       actual: wrong.length === 0 ? 'すべて条件どおり' : `条件外が${wrong.length}個`,
-      required: check.allowed.map((v) => formatSI(v, 'Ω')).join('、'),
+      required: check.allowed.map((v) => formatSI(v, check.param === 'capacitance' ? 'F' : check.param === 'inductance' ? 'H' : 'Ω')).join('、'),
     };
   }
 
@@ -132,7 +170,7 @@ export function evaluateDesign(step: StepOf<'design'>, doc: CircuitDocument): De
   const conditions = step.conditions.map((condition) => {
     const tested = applyOverrides(doc, condition.overrides);
     const sim = simulateDc(tested);
-    const error = sim.diagnostics.find((d) => d.severity === 'error');
+    const error = (isDynamic(tested) ? transientOf(tested) : sim).diagnostics.find((d) => d.severity === 'error');
     // 配線前の抵抗だけの課題では、未配線を回路の異常ではなく未完成として扱う。
     const circuitError = error ? `${error.message} ${error.advice}` : null;
     return {
@@ -165,12 +203,19 @@ export interface MeasurementRow {
 const sameValue = (a: number | boolean | undefined, b: number): boolean =>
   typeof a === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(b), 1e-12);
 
+/** 0でない値を示している測定器の数。つなぎ忘れた測定器だけの記録を区別するために使う。 */
+const activeMeters = (row: MeasurementRow): number =>
+  Object.values(row.readings).filter((r) =>
+    r.kind === 'ammeter' ? r.i !== null && Math.abs(r.i) > 1e-12 : r.kind === 'voltmeter' && r.v !== null && Math.abs(r.v) > 1e-12,
+  ).length;
+
 export function evaluateObserve(
   step: StepOf<'observe'>,
   rows: MeasurementRow[],
 ): Array<{ label: string; have: number; need: number; done: boolean }> {
   return step.records.map((rule) => {
     const matching = rows.filter((row) =>
+      activeMeters(row) >= rule.minMeters &&
       rule.where.every((w) => {
         const value = row.params[`${w.component}.${w.param}`];
         return typeof value === 'number' && sameValue(value, w.value) !== w.not;
@@ -231,7 +276,10 @@ export function simulateQuestion(q: Question): number | null {
   return measureQuantity(doc, simulateDc(doc), q.simulate.quantity);
 }
 
-/** 現在の回路と解析結果から、測定記録を1行作る。 */
+/**
+ * 現在の回路と解析結果から、測定記録を1行作る。
+ * 値を伏せた部品や故障のある回路では、測定器の指示と、見えている設定値だけを残す。
+ */
 export function createRow(
   id: string,
   at: number,
@@ -239,15 +287,19 @@ export function createRow(
   stepId: string | null,
   doc: CircuitDocument,
   sim: SimulationResult,
+  /** 時間変化のある回路で、記録した時刻[s]。 */
+  time: number | null = null,
 ): MeasurementRow {
   const row: MeasurementRow = { id, at, context, stepId, params: {}, readings: {}, ohms: {} };
+  const blind = isBlind(doc);
+  if (time !== null) row.params['t.time'] = time;
   for (const c of doc.components) {
     if (!c.enabled) continue;
-    for (const [key, value] of Object.entries(c.params)) {
-      if (typeof value !== 'string') row.params[`${c.label}.${key}`] = value;
+    if (!c.hidden) for (const [key, value] of Object.entries(c.params)) {
+      if (typeof value !== 'string' && !(c.kind === 'switch' && key !== 'closed' && !c.params.scheduled)) row.params[`${c.label}.${key}`] = value;
     }
     const state = sim.elements[c.id];
-    if (state) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
+    if (state && (!blind || METER_KINDS.includes(c.kind))) row.readings[c.label] = { label: c.label, kind: c.kind, v: state.v, i: state.i, p: state.p };
     const ohm = sim.ohmReadings[c.id];
     if (ohm) row.ohms[c.label] = ohm.status === 'value' ? ohm.ohms : null;
   }

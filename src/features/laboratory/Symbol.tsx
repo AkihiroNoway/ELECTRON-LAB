@@ -39,6 +39,31 @@ export function ComponentSymbol({ component: c }: { component: Pick<CircuitCompo
           <circle cx={20} r={3} className="fill-surface" />
         </>
       );
+    case 'capacitor':
+      return (
+        <>
+          <rect x={-5} y={-16} width={10} height={32} className="fill-surface" stroke="none" />
+          <path d="M-40 0H-5M5 0H40" />
+          <path d="M-5 -16V16M5 -16V16" className="thick-line" />
+        </>
+      );
+    case 'inductor':
+      return (
+        <>
+          <rect x={-24} y={-9} width={48} height={12} className="fill-surface" stroke="none" />
+          <path d="M-40 0H-24A6 6 0 0 1 -12 0A6 6 0 0 1 0 0A6 6 0 0 1 12 0A6 6 0 0 1 24 0H40" fill="none" />
+        </>
+      );
+    case 'led':
+      return (
+        <>
+          <rect x={-12} y={-13} width={24} height={26} className="fill-surface" stroke="none" />
+          <path d="M-40 0H-12M12 0H40" />
+          <path d="M-12 -13V13L12 0Z" className="fill-surface" />
+          <path d="M12 -13V13" />
+          <path d="M-2 15L6 25M1.5 24L6 25L6 20M7 13L15 23M10.5 22L15 23L15 18" />
+        </>
+      );
     case 'ammeter':
     case 'voltmeter':
     case 'ohmmeter':

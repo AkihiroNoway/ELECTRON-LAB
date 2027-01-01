@@ -1,11 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
+import { compareWithHypotheses, judgeDiagnosis, mergeFindings, remaining, type Findings } from '../../assessment/diagnosis';
 import { evaluateDesign, evaluateObserve, simulateQuestion, type DesignResult } from '../../assessment/evaluate';
 import { ChoiceQuestion } from '../../components/ChoiceQuestion';
 import { InlineText, RichText } from '../../components/Math';
 import { NumericQuestion } from '../../components/NumericQuestion';
 import type { Mission, MissionStep, StepOf } from '../../content/schema';
 import { newId } from '../../engine/circuit/build';
+import { simulateDc } from '../../engine/dc/simulate';
 import { formatSI, parseQuantity } from '../../engine/units/si';
 import { evaluateAnswer } from '../../assessment/evaluate';
 import { answerFields, markDone, recordAttempt, updateProgress } from '../../storage/actions';
@@ -58,6 +60,7 @@ function StepContent({ mission, step, progress }: PanelProps) {
     case 'design': return <Design mission={mission} step={step} progress={progress} />;
     case 'numeric': return <Numeric mission={mission} step={step} progress={progress} />;
     case 'choice': return <Choice mission={mission} step={step} progress={progress} />;
+    case 'diagnose': return <Diagnose mission={mission} step={step} progress={progress} />;
     case 'explain': return <Explain mission={mission} step={step} progress={progress} />;
   }
 }
@@ -237,10 +240,13 @@ function Design({ mission, step, progress }: PanelProps<StepOf<'design'>>) {
   const judge = async () => {
     const value = evaluateDesign(step, doc);
     setResult({ doc, value });
-    const resistors = doc.components.filter((c) => c.kind === 'resistor' && c.enabled);
+    const valuesOf = (kind: 'resistor' | 'capacitor') => doc.components.filter((c) => c.kind === kind && c.enabled);
+    const resistors = valuesOf('resistor');
+    const capacitors = valuesOf('capacitor');
     await recordAttempt({
       missionId: mission.id, stepId: step.id, itemId: 'design', type: 'design',
-      input: `抵抗${resistors.length}本: ${resistors.map((c) => formatSI(c.params.resistance as number, 'Ω')).join('、')}`,
+      input: `抵抗${resistors.length}本: ${resistors.map((c) => formatSI(c.params.resistance as number, 'Ω')).join('、')}${
+        capacitors.length > 0 ? `。コンデンサ${capacitors.length}個: ${capacitors.map((c) => formatSI(c.params.capacitance as number, 'F')).join('、')}` : ''}`,
       correct: value.passed, hintLevel, confidence: null, errorType: null, misconception: null, skills: step.skills,
     });
     if (value.passed) await markDone(mission, step.id);
@@ -335,6 +341,95 @@ function Choice({ mission, step, progress }: PanelProps<StepOf<'choice'>>) {
         }}
       />
       {done && <RichText text={step.explanation} />}
+    </>
+  );
+}
+
+function Diagnose({ mission, step, progress }: PanelProps<StepOf<'diagnose'>>) {
+  const doc = useLab((s) => s.doc);
+  const done = progress.done.includes(step.id);
+  /** 測定ごとに残った仮説の数。画面を離れると消えるが、測り直せば同じ結果になる。 */
+  const [log, setLog] = useState<Array<{ meters: string; left: number }>>([]);
+  const [findings, setFindings] = useState<Findings>({});
+  const [choice, setChoice] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ good: boolean; text: string } | null>(null);
+  const label = (id: string) => step.candidates.find((c) => c.id === id)!.label;
+
+  const measure = (): Findings | null => {
+    const added = compareWithHypotheses(step, doc);
+    if (added === null) {
+      setMessage({ good: false, text: '測定値がありません。回路のエラーを直し、測定器を2つの端子とも配線してください。' });
+      return null;
+    }
+    const merged = mergeFindings(findings, added);
+    const sim = simulateDc(doc);
+    const meters = doc.components
+      .filter((c) => (c.kind === 'ammeter' || c.kind === 'voltmeter') && sim.elements[c.id])
+      .map((c) => `${c.label} ${c.kind === 'ammeter' ? formatSI(sim.elements[c.id]!.i, 'A') : formatSI(sim.elements[c.id]!.v, 'V')}`)
+      .join('、');
+    setFindings(merged);
+    if (log.at(-1)?.meters !== meters) setLog([...log, { meters, left: remaining(merged).length }]);
+    setMessage(null);
+    return merged;
+  };
+
+  const submit = async () => {
+    const current = measure();
+    if (current === null || choice === null) return;
+    const verdict = judgeDiagnosis(current, choice);
+    if (verdict.status === 'insufficient') {
+      setMessage({ good: false, text: `これまでの測定値と矛盾しませんが、同じ測定値になる仮説が他に${verdict.others}個あります。仮説によって値が変わる場所を選んで測りましょう。` });
+      return;
+    }
+    const correct = verdict.status === 'correct';
+    setMessage({
+      good: correct,
+      text: correct ? `${label(choice)}だけが、すべての測定値と矛盾しません。` : `「${label(choice)}」は測定値と矛盾します。${verdict.reason}`,
+    });
+    await recordAttempt({
+      missionId: mission.id, stepId: step.id, itemId: 'diagnosis', type: 'diagnose', input: `${label(choice)}(測定${log.length}回)`,
+      correct, hintLevel: progress.hints[step.id] ?? 0, confidence: null, errorType: correct ? null : 'concept', misconception: null, skills: step.skills,
+    });
+    if (correct) await markDone(mission, step.id);
+  };
+
+  return (
+    <>
+      <p className="notice"><strong>症状: </strong>{step.symptom}</p>
+      <button type="button" onClick={measure}>この測定で仮説を絞る</button>
+      {log.length > 0 && (
+        <ol className="diagnosis-log">
+          {log.map((l, i) => <li key={i}>{l.meters}: 矛盾しない仮説は{step.candidates.length}個中{l.left}個</li>)}
+        </ol>
+      )}
+      <fieldset className="hypotheses">
+        <legend>原因の仮説</legend>
+        {step.candidates.map((c) => (
+          <label key={c.id} className="check">
+            <input type="radio" name={`${step.id}-hypothesis`} checked={choice === c.id} onChange={() => setChoice(c.id)} />
+            {c.label}
+          </label>
+        ))}
+      </fieldset>
+      <button type="button" className="primary" onClick={submit} disabled={choice === null}>この仮説で結論を出す</button>
+      {message && (
+        <p className={`feedback ${message.good ? 'good' : 'retry'}`} role="status">
+          <strong>{message.good ? '特定できました。' : '見直しましょう。'}</strong> {message.text}
+        </p>
+      )}
+      {done && (
+        <>
+          {Object.values(findings).some(Boolean) && (
+            <>
+              <h3>除いた仮説と根拠</h3>
+              <ul>
+                {step.candidates.filter((c) => findings[c.id]).map((c) => <li key={c.id}><strong>{c.label}</strong>: {findings[c.id]}</li>)}
+              </ul>
+            </>
+          )}
+          <RichText text={step.explanation} />
+        </>
+      )}
     </>
   );
 }

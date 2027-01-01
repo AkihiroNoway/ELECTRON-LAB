@@ -16,6 +16,13 @@ export const SW = (id: string, closed: boolean) =>
 export const AM = (id: string, params: Params = {}) => createComponent('ammeter', at, { id, label: id, params });
 export const VM = (id: string, params: Params = {}) => createComponent('voltmeter', at, { id, label: id, params });
 export const OM = (id: string) => createComponent('ohmmeter', at, { id, label: id });
+export const C = (id: string, capacitance: number, initialVoltage = 0) =>
+  createComponent('capacitor', at, { id, label: id, params: { capacitance, initialVoltage } });
+export const L = (id: string, inductance: number, params: Params = {}) =>
+  createComponent('inductor', at, { id, label: id, params: { inductance, ...params } });
+/** 時刻switchTimeに1回切り替わるスイッチ。 */
+export const timedSwitch = (id: string, closed: boolean, switchTime: number) =>
+  createComponent('switch', at, { id, label: id, params: { closed, scheduled: true, switchTime } });
 export const P = (id: string, name: string) => createComponent('port', at, { id, label: id, params: { name } });
 
 export const circuit = (components: CircuitComponent[], wires: Array<[string, string]>): CircuitDocument =>

@@ -3,7 +3,12 @@ import { z } from 'zod';
 /** 教材データのスキーマ。表示や判定のコードから独立しており、テストで全件を検証する。 */
 
 const componentKind = z.enum([
-  'resistor', 'vsource', 'isource', 'switch', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+  'resistor', 'vsource', 'isource', 'switch', 'led', 'capacitor', 'inductor', 'ground', 'ammeter', 'voltmeter', 'ohmmeter', 'port', 'junction',
+]);
+
+const fault = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('open') }),
+  z.object({ type: z.literal('value'), param: z.string(), value: z.number() }),
 ]);
 
 const terminalRef = z.object({ component: z.string().min(1), terminal: z.string().min(1) });
@@ -25,10 +30,13 @@ export const circuitDocumentSchema = z.object({
         enabled: z.boolean(),
         fixed: z.boolean().optional(),
         lockedParams: z.array(z.string()).optional(),
+        hidden: z.boolean().optional(),
+        fault: fault.optional(),
       }),
     )
     .max(1000),
   wires: z.array(z.object({ id: z.string().min(1), from: terminalRef, to: terminalRef })).max(3000),
+  transient: z.object({ duration: z.number().positive().max(1e5) }).optional(),
 }).superRefine((doc, ctx) => {
   const ids = new Set(doc.components.map((c) => c.id));
   if (ids.size !== doc.components.length) ctx.addIssue({ code: 'custom', message: '部品IDが重複しています。' });
@@ -49,7 +57,7 @@ export const skillIds = [
 export const skillId = z.enum(skillIds);
 export type SkillId = z.infer<typeof skillId>;
 
-const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', '']);
+const unit = z.enum(['V', 'A', 'Ω', 'W', 'S', 'F', 'H', 's', 'J', '']);
 
 /** 試験条件。部品定数を一時的に置き換えて解析する。 */
 const override = z.object({ component: z.string(), param: z.string(), value: z.union([z.number(), z.boolean()]) });
@@ -62,6 +70,16 @@ const quantity = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('elementVoltage'), component: z.string() }),
   z.object({ kind: z.literal('elementCurrent'), component: z.string() }),
   z.object({ kind: z.literal('elementPower'), component: z.string() }),
+  /** 時刻timeの値。 */
+  z.object({ kind: z.literal('portVoltageAt'), port: z.string(), time: z.number() }),
+  z.object({ kind: z.literal('elementCurrentAt'), component: z.string(), time: z.number() }),
+  /** 測定点の電位が、最初にlevelへ達する時刻。 */
+  z.object({ kind: z.literal('portReaches'), port: z.string(), level: z.number() }),
+  z.object({ kind: z.literal('currentReaches'), component: z.string(), level: z.number() }),
+  /** 計算した時間の中での最大値。 */
+  z.object({ kind: z.literal('portPeak'), port: z.string() }),
+  /** 電流の絶対値の最大値。 */
+  z.object({ kind: z.literal('currentPeak'), component: z.string() }),
   z.object({ kind: z.literal('resistanceBetween'), a: z.string(), b: z.string() }),
 ]);
 export type Quantity = z.infer<typeof quantity>;
@@ -133,6 +151,8 @@ const stepBase = {
   skills: z.array(skillId),
   circuit: circuitDocumentSchema.optional(),
   hints: hints.optional(),
+  /** 設計課題以外の手順で、学習者が追加できる部品(測定器など)。 */
+  tools: z.array(componentKind).default([]),
 };
 
 const step = z.discriminatedUnion('type', [
@@ -148,6 +168,8 @@ const step = z.discriminatedUnion('type', [
           param: z.string(),
           distinct: z.number().int().positive(),
           where: z.array(z.object({ component: z.string(), param: z.string(), value: z.number(), not: z.boolean().default(false) })).default([]),
+          /** 0でない値を示す測定器が、この数以上ある記録だけを数える。 */
+          minMeters: z.number().int().default(0),
         }),
       )
       .min(1),
@@ -173,6 +195,17 @@ const step = z.discriminatedUnion('type', [
   }),
   z.object({ ...stepBase, type: z.literal('numeric'), questions: z.array(question).min(1) }),
   z.object({ ...stepBase, type: z.literal('choice'), question: choiceQuestion, explanation: z.string() }),
+  z.object({
+    ...stepBase,
+    type: z.literal('diagnose'),
+    /** 利用者から報告された症状。 */
+    symptom: z.string(),
+    /** 故障の仮説。faultがnullの候補は「正常」を表す。 */
+    candidates: z
+      .array(z.object({ id: z.string(), label: z.string(), component: z.string().nullable(), fault: fault.nullable() }))
+      .min(3),
+    explanation: z.string(),
+  }),
   z.object({
     ...stepBase,
     type: z.literal('explain'),
